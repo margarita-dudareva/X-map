@@ -99,3 +99,30 @@ def add_point_to_layer(layer: QgsVectorLayer, x: float, y: float,
     layer.updateExtents()
     layer.triggerRepaint()
     return feature
+
+
+def apply_color_to_feature(layer: QgsVectorLayer, obj_id: str, hex_color: str):
+    """Меняет цвет конкретного объекта через data-defined override."""
+    from qgis.core import (
+        QgsSymbol, QgsSingleSymbolRenderer,
+        QgsProperty, QgsSimpleMarkerSymbolLayer
+    )
+
+    # Используем data-defined цвет из атрибута color
+    symbol = QgsSymbol.defaultSymbol(layer.geometryType())
+    marker = symbol.symbolLayer(0)
+    marker.setShape(QgsSimpleMarkerSymbolLayer.Circle)
+    marker.setSize(4.0)
+    marker.setStrokeColor(QColor("#FFFFFF"))
+    marker.setStrokeWidth(0.6)
+
+    # Выражение: если color заполнен — используем его, иначе дефолтный
+    marker.setDataDefinedProperty(
+        QgsSimpleMarkerSymbolLayer.PropertyFillColor,
+        QgsProperty.fromExpression(
+            'if("color" IS NOT NULL AND "color" != \'\', "color", \'#185FA5\')'
+        )
+    )
+
+    layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    layer.triggerRepaint()

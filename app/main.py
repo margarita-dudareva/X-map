@@ -17,11 +17,11 @@ from qgis.PyQt.QtWidgets import (
     QSplitter, QFrame
 )
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QColor
 from qgis.gui import QgsMapCanvas, QgsMapToolPan, QgsMapToolZoom
 
 from layers import create_point_layer, add_point_to_layer
-from tools import PointTool
+from tools import PointTool, SelectTool
+from attrs_panel import AttrsPanel
 
 
 class MainWindow(QMainWindow):
@@ -32,9 +32,9 @@ class MainWindow(QMainWindow):
 
         self._point_counter = 0
         self._current_floor = 1
-        self._objects = []  # список {id, x, y, floor}
+        self._objects = []
 
-        # Центральный виджет со сплиттером
+        # Центральный виджет
         central = QWidget()
         self.setCentralWidget(central)
         main_layout = QHBoxLayout(central)
@@ -53,7 +53,12 @@ class MainWindow(QMainWindow):
         self.canvas.enableAntiAliasing(True)
         splitter.addWidget(self.canvas)
 
-        splitter.setSizes([220, 1060])
+        # Правая панель атрибутов
+        self.attrs_panel = AttrsPanel()
+        self.attrs_panel.attrs_saved.connect(self._on_attrs_saved)
+        splitter.addWidget(self.attrs_panel)
+
+        splitter.setSizes([220, 840, 240])
         splitter.setHandleWidth(1)
 
         # Строка состояния
@@ -65,18 +70,28 @@ class MainWindow(QMainWindow):
         self.status.addWidget(self.obj_count_label)
         self.mode_label = QLabel("  Режим: Просмотр  ")
         self.mode_label.setStyleSheet(
-            "background:#EAF3DE; color:#3B6D11; "
+            "background:#EAF3DE; color:#3B6D11;"
             "border-radius:3px; padding:2px 6px;")
         self.status.addPermanentWidget(self.mode_label)
 
-        # Инструменты
+        # Инструменты навигации
         self.tool_pan = QgsMapToolPan(self.canvas)
         self.tool_zoom_in = QgsMapToolZoom(self.canvas, False)
         self.tool_zoom_out = QgsMapToolZoom(self.canvas, True)
+
+        # Инструмент создания точек
         self.tool_point = PointTool(self.canvas)
         self.tool_point.point_created.connect(self._on_point_created)
 
+        # Инструмент выбора
+        self.tool_select = SelectTool(
+            self.canvas, lambda: self.point_layer)
+        self.tool_select.object_selected.connect(self._on_object_selected)
+
+        # Панель инструментов
         self._build_toolbar()
+
+        # Подложка
         self._load_basemap()
 
         # Слой точек
@@ -84,6 +99,7 @@ class MainWindow(QMainWindow):
         QgsProject.instance().addMapLayer(self.point_layer)
         self._update_canvas_layers()
 
+        # Сигналы
         self.canvas.xyCoordinates.connect(self._on_mouse_move)
         self.canvas.setMapTool(self.tool_pan)
 
@@ -98,7 +114,6 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Заголовок
         header = QLabel("  Объекты")
         header.setFixedHeight(34)
         header.setStyleSheet(
@@ -106,7 +121,6 @@ class MainWindow(QMainWindow):
             "border-bottom:1px solid #ddd;")
         layout.addWidget(header)
 
-        # Список объектов
         self.obj_list = QListWidget()
         self.obj_list.setStyleSheet("""
             QListWidget { border:none; font-size:12px; }
@@ -117,7 +131,6 @@ class MainWindow(QMainWindow):
         self.obj_list.itemClicked.connect(self._on_list_item_clicked)
         layout.addWidget(self.obj_list)
 
-        # Счётчик внизу панели
         self.panel_count = QLabel("  0 объектов")
         self.panel_count.setFixedHeight(24)
         self.panel_count.setStyleSheet(
@@ -155,23 +168,28 @@ class MainWindow(QMainWindow):
         act_home.setShortcut("Home")
         act_home.triggered.connect(self._zoom_home)
 
+        self.act_select = QAction("↖ Выбор", self)
+        self.act_select.setCheckable(True)
+        self.act_select.setShortcut("S")
+        self.act_select.triggered.connect(
+            lambda: self._set_tool(self.tool_select, self.act_select))
+
         self.act_point = QAction("📍 Точка", self)
         self.act_point.setCheckable(True)
         self.act_point.setShortcut("T")
         self.act_point.triggered.connect(
             lambda: self._set_tool(self.tool_point, self.act_point))
 
-        for act in [self.act_pan, self.act_zoom_in,
-                    self.act_zoom_out, act_home,
-                    None, self.act_point]:
+        for act in [self.act_pan, self.act_zoom_in, self.act_zoom_out,
+                    act_home, None, self.act_select, self.act_point]:
             if act is None:
                 toolbar.addSeparator()
             else:
                 toolbar.addAction(act)
 
         self.toolbar_actions = [
-            self.act_pan, self.act_zoom_in,
-            self.act_zoom_out, self.act_point
+            self.act_pan, self.act_zoom_in, self.act_zoom_out,
+            self.act_select, self.act_point
         ]
 
     def _set_tool(self, tool, action):
@@ -199,7 +217,6 @@ class MainWindow(QMainWindow):
         crs = QgsCoordinateReferenceSystem("EPSG:3857")
         QgsProject.instance().setCrs(crs)
         self.canvas.setDestinationCrs(crs)
-        self.canvas.zoomScale(1500)
         extent = QgsRectangle(4150000, 7490000, 4200000, 7530000)
         self.canvas.setExtent(extent)
         print("Подложка загружена OK")
@@ -216,9 +233,11 @@ class MainWindow(QMainWindow):
             self.point_layer, x, y,
             obj_id=obj_id, floor=self._current_floor)
 
-        # Добавляем в список
-        self._objects.append({"id": obj_id, "x": x, "y": y,
-                               "floor": self._current_floor})
+        self._objects.append({
+            "id": obj_id, "x": x, "y": y,
+            "floor": self._current_floor
+        })
+
         item = QListWidgetItem(f"📍 {obj_id}  (эт. {self._current_floor})")
         item.setData(Qt.UserRole, obj_id)
         self.obj_list.addItem(item)
@@ -226,14 +245,12 @@ class MainWindow(QMainWindow):
         count = self._point_counter
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
-        self.status.showMessage(
-            f"Создана точка {obj_id}", 3000)
+        self.status.showMessage(f"Создана точка {obj_id}", 3000)
 
     def _on_list_item_clicked(self, item):
         obj_id = item.data(Qt.UserRole)
         obj = next((o for o in self._objects if o["id"] == obj_id), None)
         if obj:
-            # Центрируем карту без изменения зума
             current_extent = self.canvas.extent()
             half_w = current_extent.width() / 2
             half_h = current_extent.height() / 2
@@ -242,7 +259,72 @@ class MainWindow(QMainWindow):
                 obj["x"] + half_w, obj["y"] + half_h)
             self.canvas.setExtent(new_extent)
             self.canvas.refresh()
+
+            # Открываем атрибуты в правой панели
+            for feature in self.point_layer.getFeatures():
+                if feature["id"] == obj_id:
+                    attrs = {
+                        field.name(): feature[field.name()]
+                        for field in self.point_layer.fields()
+                    }
+                    self.attrs_panel.load_object(obj_id, "Point", attrs)
+                    break
+
             self.status.showMessage(f"Выбран объект: {obj_id}", 3000)
+
+    def _on_object_selected(self, obj_id: str, attrs: dict):
+        """Двойной клик по точке на карте — открыть атрибуты."""
+        self.attrs_panel.load_object(obj_id, "Point", attrs)
+
+        # Выделяем в левом списке
+        for i in range(self.obj_list.count()):
+            item = self.obj_list.item(i)
+            if item.data(Qt.UserRole) == obj_id:
+                self.obj_list.setCurrentItem(item)
+                break
+
+        self.status.showMessage(f"Выбран: {obj_id}", 3000)
+
+    def _on_attrs_saved(self, obj_id: str, attrs: dict):
+        layer = self.point_layer
+        layer.startEditing()
+        for feature in layer.getFeatures():
+            if feature["id"] == obj_id:
+                for field, value in attrs.items():
+                    idx = layer.fields().indexOf(field)
+                    if idx >= 0:
+                        layer.changeAttributeValue(
+                            feature.id(), idx, value)
+                break
+        layer.commitChanges()
+
+        # Применяем цвет если изменился
+        from layers import apply_color_to_feature
+        apply_color_to_feature(self.point_layer, obj_id,
+                               attrs.get("color", ""))
+        layer.triggerRepaint()
+
+        new_id = attrs.get("id", obj_id)
+        for obj in self._objects:
+            if obj["id"] == obj_id:
+                obj.update(attrs)
+                break
+
+        # Обновляем подпись в левом списке
+        for i in range(self.obj_list.count()):
+            item = self.obj_list.item(i)
+            if item.data(Qt.UserRole) == obj_id:
+                floor = attrs.get("floor", 1)
+                item.setText(f"📍 {new_id}  (эт. {floor})")
+                item.setData(Qt.UserRole, new_id)
+                break
+
+        # Обновляем заголовок правой панели
+        self.attrs_panel.header.setText(f"  Атрибуты  —  {new_id}")
+        self.attrs_panel._obj_id = new_id
+
+        self.status.showMessage(
+            f"Атрибуты объекта {obj_id} сохранены", 3000)
 
     def _on_mouse_move(self, point):
         crs_3857 = QgsCoordinateReferenceSystem("EPSG:3857")
