@@ -19,6 +19,18 @@
       "floor": 1,
       "file": "floor_1/polygons.geojson",
       "type": "polygons"
+    },
+    {
+      "name": "points",
+      "floor": 2,
+      "file": "floor_2/points.geojson",
+      "type": "points"
+    },
+    {
+      "name": "points",
+      "floor": 4,
+      "file": "floor_4/points.geojson",
+      "type": "points"
     }
   ]
 }

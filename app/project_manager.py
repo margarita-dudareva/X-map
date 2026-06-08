@@ -121,25 +121,42 @@ class ProjectManager:
     def save(self):
         project_dir = self._project_dir or get_project_dir()
         os.makedirs(project_dir, exist_ok=True)
-        floor = self.obj_mgr.current_floor
+
+        # Собираем все уникальные этажи из объектов
+        floors = set(o.get("floor", 1)
+                     for o in self.obj_mgr.get_all())
+        if not floors:
+            floors = {self.obj_mgr.current_floor}
 
         layers_info = []
         saved_ok = True
-        for layer, name in [
-            (self.obj_mgr.point_layer,   "points"),
-            (self.obj_mgr.line_layer,    "lines"),
-            (self.obj_mgr.polygon_layer, "polygons"),
-        ]:
-            path = save_layer_to_geojson(
-                layer, floor=floor, layer_name=name)
-            if path:
-                layers_info.append({
-                    "name": name, "floor": floor,
-                    "file": f"floor_{floor}/{name}.geojson",
-                    "type": name
-                })
-            else:
-                saved_ok = False
+
+        for floor in sorted(floors):
+            for layer, name in [
+                (self.obj_mgr.point_layer,   "points"),
+                (self.obj_mgr.line_layer,    "lines"),
+                (self.obj_mgr.polygon_layer, "polygons"),
+            ]:
+                # Проверяем есть ли объекты этого этажа в слое
+                has_features = any(
+                    True for f in layer.getFeatures()
+                    if f["floor"] == floor
+                )
+                if not has_features:
+                    continue
+
+                path = save_layer_to_geojson(
+                    layer, floor=floor,
+                    layer_name=name,
+                    floor_filter=floor)
+                if path:
+                    layers_info.append({
+                        "name": name, "floor": floor,
+                        "file": f"floor_{floor}/{name}.geojson",
+                        "type": name
+                    })
+                else:
+                    saved_ok = False
 
         if saved_ok:
             save_manifest("Мой проект", layers_info)

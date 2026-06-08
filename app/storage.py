@@ -2,7 +2,10 @@ import os
 import json
 from qgis.core import (
     QgsVectorLayer, QgsVectorFileWriter,
-    QgsCoordinateReferenceSystem, QgsCoordinateTransformContext
+    QgsCoordinateReferenceSystem,
+    QgsCoordinateTransform,
+    QgsCoordinateTransformContext,
+    QgsProject
 )
 
 
@@ -19,33 +22,35 @@ def get_floor_dir(floor: int) -> str:
     return path
 
 
-def save_layer_to_geojson(layer: QgsVectorLayer, floor: int,
-                           layer_name: str = "points") -> str:
-    """Сохраняет слой в GeoJSON файл. Возвращает путь к файлу."""
+def save_layer_to_geojson(layer, floor: int,
+                           layer_name: str = "points",
+                           floor_filter: int = None) -> str:
+    """Сохраняет слой в GeoJSON. floor_filter — сохранить только объекты этого этажа."""
     floor_dir = get_floor_dir(floor)
     filepath = os.path.join(floor_dir, f"{layer_name}.geojson")
 
-    # Настройки экспорта
+    if floor_filter is not None:
+        # Временно применяем фильтр по этажу
+        old_filter = layer.subsetString()
+        layer.setSubsetString(f'"floor" = {floor_filter}')
+
     options = QgsVectorFileWriter.SaveVectorOptions()
     options.driverName = "GeoJSON"
     options.fileEncoding = "UTF-8"
 
-    # Трансформация в EPSG:4326 (стандарт GeoJSON)
-    from qgis.core import QgsCoordinateTransform, QgsProject
     crs_from = layer.crs()
     crs_to = QgsCoordinateReferenceSystem("EPSG:4326")
     if crs_from != crs_to:
         options.ct = QgsCoordinateTransform(
             crs_from, crs_to, QgsProject.instance())
 
-    crs_4326 = QgsCoordinateReferenceSystem("EPSG:4326")
-
     error, msg, _, _ = QgsVectorFileWriter.writeAsVectorFormatV3(
-        layer,
-        filepath,
-        QgsCoordinateTransformContext(),
-        options
-    )
+        layer, filepath,
+        QgsCoordinateTransformContext(), options)
+
+    if floor_filter is not None:
+        # Восстанавливаем фильтр
+        layer.setSubsetString(old_filter)
 
     if error == QgsVectorFileWriter.NoError:
         print(f"Сохранено: {filepath}")

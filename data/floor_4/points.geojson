@@ -1,0 +1,8 @@
+{
+"type": "FeatureCollection",
+"name": "points",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{"type":"Feature","properties":{"id":"P-007","floor":4,"name":"","type":"","color":""},"geometry":{"type":"Point","coordinates":[37.575936038927864,55.772035539616112]}}
+]
+}
