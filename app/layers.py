@@ -33,23 +33,31 @@ def create_point_layer(name: str, floor: int = 1) -> QgsVectorLayer:
 
 
 def _apply_point_style(layer: QgsVectorLayer):
-    """Круглый маркер с обводкой."""
-    symbol = QgsSymbol.defaultSymbol(layer.geometryType())
-    marker = symbol.symbolLayer(0)
+    """Круглый маркер с data-defined цветом из атрибута color."""
+    from qgis.core import QgsSingleSymbolRenderer, QgsProperty
 
+    symbol = QgsSymbol.defaultSymbol(layer.geometryType())
+
+    # Убираем дефолтный символ и создаём чистый маркер
+    symbol.deleteSymbolLayer(0)
+    marker = QgsSimpleMarkerSymbolLayer()
     marker.setShape(QgsSimpleMarkerSymbolLayer.Circle)
     marker.setSize(4.0)
     marker.setColor(QColor("#185FA5"))
     marker.setStrokeColor(QColor("#FFFFFF"))
     marker.setStrokeWidth(0.6)
 
-    layer.setRenderer(layer.renderer().__class__(symbol) if layer.renderer() else None)
+    # Цвет из атрибута color, если задан
+    marker.setDataDefinedProperty(
+        QgsSimpleMarkerSymbolLayer.PropertyFillColor,
+        QgsProperty.fromExpression(
+            'if("color" IS NOT NULL AND "color" != \'\', "color", \'#185FA5\')'
+        )
+    )
 
-    # Простой рендерер
-    from qgis.core import QgsSingleSymbolRenderer
+    symbol.appendSymbolLayer(marker)
     layer.setRenderer(QgsSingleSymbolRenderer(symbol))
     layer.triggerRepaint()
-
 
 def _apply_point_labels(layer: QgsVectorLayer):
     """Подписи объектов — атрибут id."""
@@ -102,27 +110,5 @@ def add_point_to_layer(layer: QgsVectorLayer, x: float, y: float,
 
 
 def apply_color_to_feature(layer: QgsVectorLayer, obj_id: str, hex_color: str):
-    """Меняет цвет конкретного объекта через data-defined override."""
-    from qgis.core import (
-        QgsSymbol, QgsSingleSymbolRenderer,
-        QgsProperty, QgsSimpleMarkerSymbolLayer
-    )
-
-    # Используем data-defined цвет из атрибута color
-    symbol = QgsSymbol.defaultSymbol(layer.geometryType())
-    marker = symbol.symbolLayer(0)
-    marker.setShape(QgsSimpleMarkerSymbolLayer.Circle)
-    marker.setSize(4.0)
-    marker.setStrokeColor(QColor("#FFFFFF"))
-    marker.setStrokeWidth(0.6)
-
-    # Выражение: если color заполнен — используем его, иначе дефолтный
-    marker.setDataDefinedProperty(
-        QgsSimpleMarkerSymbolLayer.PropertyFillColor,
-        QgsProperty.fromExpression(
-            'if("color" IS NOT NULL AND "color" != \'\', "color", \'#185FA5\')'
-        )
-    )
-
-    layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    """Перерисовывает слой после изменения атрибута color."""
     layer.triggerRepaint()

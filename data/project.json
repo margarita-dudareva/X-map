@@ -1,0 +1,12 @@
+{
+  "name": "Мой проект",
+  "version": "1.0",
+  "layers": [
+    {
+      "name": "points",
+      "floor": 1,
+      "file": "floor_1/points.geojson",
+      "type": "Point"
+    }
+  ]
+}

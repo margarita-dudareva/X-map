@@ -5,6 +5,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform
 )
+from storage import save_layer_to_geojson, save_manifest
 
 QgsApplication.setPrefixPath(r"C:\OSGeo4W\apps\qgis-ltr", True)
 qgs = QgsApplication([], False)
@@ -179,6 +180,12 @@ class MainWindow(QMainWindow):
         self.act_point.setShortcut("T")
         self.act_point.triggered.connect(
             lambda: self._set_tool(self.tool_point, self.act_point))
+        
+
+        act_save = QAction("💾 Сохранить", self)
+        act_save.setShortcut("Ctrl+S")
+        act_save.triggered.connect(self._save_project)
+        toolbar.addAction(act_save)
 
         for act in [self.act_pan, self.act_zoom_in, self.act_zoom_out,
                     act_home, None, self.act_select, self.act_point]:
@@ -334,6 +341,27 @@ class MainWindow(QMainWindow):
         pt = transform.transform(point)
         self.coord_label.setText(
             f"Lon: {pt.x():.5f}  Lat: {pt.y():.5f}")
+        
+    def _save_project(self):
+        """Сохраняет все объекты в GeoJSON."""
+        path = save_layer_to_geojson(
+            self.point_layer,
+            floor=self._current_floor,
+            layer_name="points"
+        )
+        if path:
+            save_manifest("Мой проект", [
+                {
+                    "name": "points",
+                    "floor": self._current_floor,
+                    "file": f"floor_{self._current_floor}/points.geojson",
+                    "type": "Point"
+                }
+            ])
+            self.status.showMessage(
+                f"Проект сохранён → {path}", 5000)
+        else:
+            self.status.showMessage("Ошибка сохранения!", 3000)
 
 
 def main():
