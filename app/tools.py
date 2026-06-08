@@ -77,13 +77,14 @@ class LineTool(QgsMapTool):
     def canvasMoveEvent(self, event):
         if not self._points:
             return
-        point = self.toMapCoordinates(event.pos())
+        point = self._snap_point(event)
         self._rubber_preview.reset(QgsWkbTypes.LineGeometry)
         self._rubber_preview.addPoint(self._points[-1])
         self._rubber_preview.addPoint(point)
 
     def canvasReleaseEvent(self, event):
-        point = self.toMapCoordinates(event.pos())
+        # Получаем точку с учётом прилипания
+        point = self._snap_point(event)
         if event.button() == Qt.LeftButton:
             self._points.append(point)
             self._rubber.addPoint(point)
@@ -91,6 +92,13 @@ class LineTool(QgsMapTool):
             if len(self._points) >= 2:
                 self.line_created.emit(list(self._points))
             self._reset()
+
+    def _snap_point(self, event) -> QgsPointXY:
+        """Возвращает точку с учётом прилипания."""
+        snapped = self.canvas.snappingUtils().snapToMap(event.pos())
+        if snapped.isValid():
+            return snapped.point()
+        return self.toMapCoordinates(event.pos())
 
     def canvasDoubleClickEvent(self, event):
         if len(self._points) >= 2:
@@ -148,21 +156,17 @@ class PolygonTool(QgsMapTool):
     def canvasMoveEvent(self, event):
         if not self._points:
             return
-        point = self.toMapCoordinates(event.pos())
-
-        # Линия от последней точки до курсора
+        point = self._snap_point(event)
         self._rubber_preview.reset(QgsWkbTypes.LineGeometry)
         self._rubber_preview.addPoint(self._points[-1])
         self._rubber_preview.addPoint(point)
-
-        # Замыкающая линия от курсора до первой точки
         if len(self._points) >= 2:
             self._rubber_close.reset(QgsWkbTypes.LineGeometry)
             self._rubber_close.addPoint(point)
             self._rubber_close.addPoint(self._points[0])
 
     def canvasReleaseEvent(self, event):
-        point = self.toMapCoordinates(event.pos())
+        point = self._snap_point(event)
         if event.button() == Qt.LeftButton:
             self._points.append(point)
             self._rubber.addPoint(point)
@@ -170,6 +174,12 @@ class PolygonTool(QgsMapTool):
             if len(self._points) >= 3:
                 self.polygon_created.emit(list(self._points))
             self._reset()
+
+    def _snap_point(self, event) -> QgsPointXY:
+        snapped = self.canvas.snappingUtils().snapToMap(event.pos())
+        if snapped.isValid():
+            return snapped.point()
+        return self.toMapCoordinates(event.pos())
 
     def canvasDoubleClickEvent(self, event):
         if len(self._points) >= 3:

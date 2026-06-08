@@ -127,7 +127,10 @@ class MainWindow(QMainWindow):
         self._update_canvas_layers()
 
         self.canvas.xyCoordinates.connect(self._on_mouse_move)
+        self.canvas.xyCoordinates.connect(self._on_snap_indicator)
         self.canvas.setMapTool(self.tool_pan)
+
+        self._setup_snapping()
         # Ctrl+Z — отмена
         from qgis.PyQt.QtWidgets import QShortcut
         from qgis.PyQt.QtGui import QKeySequence
@@ -316,11 +319,26 @@ class MainWindow(QMainWindow):
         self.canvas.refresh()
 
     def _load_basemap(self):
+        import tempfile
+
+        # Папка кэша тайлов
+        cache_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "cache", "tiles"
+        )
+        os.makedirs(cache_dir, exist_ok=True)
+
+        # OSM с увеличенным разрешением
         uri = (
             "type=xyz"
             "&url=https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            "&zmax=19&zmin=0&crs=EPSG:3857"
+            "&zmax=19"
+            "&zmin=0"
+            "&crs=EPSG:3857"
+            "&tilePixelRatio=2"
+            f"&cache={cache_dir}"
         )
+
         self.basemap_layer = QgsRasterLayer(uri, "OpenStreetMap", "wms")
         if not self.basemap_layer.isValid():
             print("Ошибка загрузки подложки")
@@ -341,6 +359,7 @@ class MainWindow(QMainWindow):
             self.basemap_layer
         ])
         self.canvas.refresh()
+        self._refresh_snapping()
 
     def _auto_load_last_project(self):
         """Автоматически загружает последний проект."""
@@ -633,6 +652,7 @@ class MainWindow(QMainWindow):
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
         self.status.showMessage(f"Создана точка {obj_id}", 3000)
+        self._refresh_snapping()
 
     def _on_list_item_clicked(self, item):
         obj_id = item.data(Qt.UserRole)
@@ -786,6 +806,7 @@ class MainWindow(QMainWindow):
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
         self.status.showMessage(f"Создана линия {obj_id}", 3000)
+        self._refresh_snapping()
 
     def _on_polygon_created(self, points: list):
         self._poly_counter += 1
@@ -813,6 +834,7 @@ class MainWindow(QMainWindow):
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
         self.status.showMessage(f"Создан полигон {obj_id}", 3000)
+        self._refresh_snapping()
 
 
     def _on_object_deleted(self, obj_id: str, geom_type: str):
@@ -931,6 +953,59 @@ class MainWindow(QMainWindow):
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
 
+    def _setup_snapping(self):
+        """Настраивает прилипание к вершинам объектов."""
+        from qgis.core import (
+            QgsSnappingConfig, QgsSnappingUtils,
+            QgsTolerance
+        )
+
+        snapping_utils = self.canvas.snappingUtils()
+
+        config = QgsSnappingConfig()
+        config.setEnabled(True)
+        config.setMode(QgsSnappingConfig.AllLayers)
+        config.setType(QgsSnappingConfig.VertexAndSegment)
+        config.setTolerance(12)
+        config.setUnits(QgsTolerance.Pixels)
+        config.setIntersectionSnapping(True)
+
+        snapping_utils.setConfig(config)
+        QgsProject.instance().setSnappingConfig(config)
+
+        print("Прилипание настроено OK")
+
+        # Визуальный маркер прилипания
+        from qgis.gui import QgsSnapIndicator
+        self._snap_indicator = QgsSnapIndicator(self.canvas)
+
+    def _on_snap_indicator(self, point):
+        """Обновляет визуальный маркер прилипания."""
+        from qgis.core import QgsPointXY
+        from qgis.PyQt.QtCore import QPoint
+        # Конвертируем координаты карты в пиксели
+        pixel = self.canvas.getCoordinateTransform().transform(point)
+        qpoint = QPoint(int(pixel.x()), int(pixel.y()))
+        snapped = self.canvas.snappingUtils().snapToMap(qpoint)
+        self._snap_indicator.setMatch(snapped)
+
+    def _refresh_snapping(self):
+        from qgis.core import QgsSnappingConfig, QgsTolerance
+
+        config = QgsSnappingConfig()
+        config.setEnabled(True)
+        config.setMode(QgsSnappingConfig.AllLayers)
+        config.setType(QgsSnappingConfig.VertexAndSegment)
+        config.setTolerance(12)
+        config.setUnits(QgsTolerance.Pixels)
+        config.setIntersectionSnapping(True)
+
+        QgsProject.instance().setSnappingConfig(config)
+
+        snapping_utils = self.canvas.snappingUtils()
+        snapping_utils.setConfig(config)
+        snapping_utils.setMapSettings(self.canvas.mapSettings())
+        snapping_utils.clearAllLocators()
 
 def main():
     app = QApplication(sys.argv)
