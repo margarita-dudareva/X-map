@@ -81,3 +81,73 @@ def load_geojson_to_layer(filepath: str,
         print(f"Ошибка загрузки: {filepath}")
         return None
     return layer
+
+
+def load_project(floor: int, layer_name: str = "points") -> dict:
+    """Загружает данные проекта из GeoJSON. 
+    Возвращает словарь с объектами или None если файл не найден."""
+    floor_dir = get_floor_dir(floor)
+    filepath = os.path.join(floor_dir, f"{layer_name}.geojson")
+
+    if not os.path.exists(filepath):
+        return None
+
+    with open(filepath, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    return data
+
+def get_recent_projects() -> list:
+    """Возвращает список недавних проектов из settings.json."""
+    settings_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "settings.json"
+    )
+    if not os.path.exists(settings_path):
+        return []
+    with open(settings_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data.get("recent_projects", [])
+
+
+def save_recent_project(project_dir: str):
+    """Добавляет проект в список недавних."""
+    settings_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "settings.json"
+    )
+    recent = get_recent_projects()
+
+    # Убираем дубликат если есть
+    recent = [p for p in recent if p != project_dir]
+    recent.insert(0, project_dir)
+
+    # Храним максимум 10 последних
+    recent = recent[:10]
+
+    with open(settings_path, "w", encoding="utf-8") as f:
+        json.dump({"recent_projects": recent}, f,
+                  ensure_ascii=False, indent=2)
+
+
+def get_last_project() -> str:
+    """Возвращает путь к последнему открытому проекту."""
+    recent = get_recent_projects()
+    return recent[0] if recent else None
+
+
+def open_project_dir(project_dir: str) -> dict:
+    """Загружает project.json из папки проекта."""
+    manifest_path = os.path.join(project_dir, "project.json")
+    if not os.path.exists(manifest_path):
+        return None
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_geojson_file(filepath: str) -> dict:
+    """Загружает произвольный GeoJSON файл."""
+    if not os.path.exists(filepath):
+        return None
+    with open(filepath, "r", encoding="utf-8") as f:
+        return json.load(f)

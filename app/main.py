@@ -1,11 +1,11 @@
 import sys
+import os
 from qgis.core import (
     QgsApplication, QgsProject,
     QgsRasterLayer, QgsRectangle,
     QgsCoordinateReferenceSystem,
-    QgsCoordinateTransform
+    QgsCoordinateTransform, QgsPointXY
 )
-from storage import save_layer_to_geojson, save_manifest
 
 QgsApplication.setPrefixPath(r"C:\OSGeo4W\apps\qgis-ltr", True)
 qgs = QgsApplication([], False)
@@ -15,14 +15,21 @@ from qgis.PyQt.QtWidgets import (
     QApplication, QMainWindow, QWidget,
     QVBoxLayout, QHBoxLayout, QToolBar, QAction,
     QStatusBar, QLabel, QListWidget, QListWidgetItem,
-    QSplitter, QFrame
+    QSplitter, QFrame, QMenuBar, QMenu, QFileDialog,
+    QMessageBox
 )
 from qgis.PyQt.QtCore import Qt
 from qgis.gui import QgsMapCanvas, QgsMapToolPan, QgsMapToolZoom
 
-from layers import create_point_layer, add_point_to_layer
+from layers import create_point_layer, add_point_to_layer, apply_color_to_feature
 from tools import PointTool, SelectTool
 from attrs_panel import AttrsPanel
+from storage import (
+    save_layer_to_geojson, save_manifest,
+    load_project, get_last_project, save_recent_project,
+    get_recent_projects, open_project_dir, load_geojson_file,
+    get_project_dir, get_floor_dir
+)
 
 
 class MainWindow(QMainWindow):
@@ -34,6 +41,7 @@ class MainWindow(QMainWindow):
         self._point_counter = 0
         self._current_floor = 1
         self._objects = []
+        self._current_project_dir = None
 
         # Центральный виджет
         central = QWidget()
@@ -45,16 +53,13 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Horizontal)
         main_layout.addWidget(splitter)
 
-        # Левая панель
         self._build_left_panel(splitter)
 
-        # Канвас карты
         self.canvas = QgsMapCanvas()
         self.canvas.setCanvasColor(Qt.white)
         self.canvas.enableAntiAliasing(True)
         splitter.addWidget(self.canvas)
 
-        # Правая панель атрибутов
         self.attrs_panel = AttrsPanel()
         self.attrs_panel.attrs_saved.connect(self._on_attrs_saved)
         splitter.addWidget(self.attrs_panel)
@@ -75,34 +80,80 @@ class MainWindow(QMainWindow):
             "border-radius:3px; padding:2px 6px;")
         self.status.addPermanentWidget(self.mode_label)
 
-        # Инструменты навигации
+        # Инструменты
         self.tool_pan = QgsMapToolPan(self.canvas)
         self.tool_zoom_in = QgsMapToolZoom(self.canvas, False)
         self.tool_zoom_out = QgsMapToolZoom(self.canvas, True)
-
-        # Инструмент создания точек
         self.tool_point = PointTool(self.canvas)
         self.tool_point.point_created.connect(self._on_point_created)
-
-        # Инструмент выбора
-        self.tool_select = SelectTool(
-            self.canvas, lambda: self.point_layer)
+        self.tool_select = SelectTool(self.canvas, lambda: self.point_layer)
         self.tool_select.object_selected.connect(self._on_object_selected)
 
-        # Панель инструментов
+        # Меню и тулбар
+        self._build_menu()
         self._build_toolbar()
 
-        # Подложка
+        # Подложка и слой точек
         self._load_basemap()
-
-        # Слой точек
         self.point_layer = create_point_layer("points_floor_1")
         QgsProject.instance().addMapLayer(self.point_layer)
         self._update_canvas_layers()
 
-        # Сигналы
         self.canvas.xyCoordinates.connect(self._on_mouse_move)
         self.canvas.setMapTool(self.tool_pan)
+
+        # Загружаем последний проект
+        self._auto_load_last_project()
+
+    def _build_menu(self):
+        menubar = self.menuBar()
+
+        # Меню Файл
+        file_menu = menubar.addMenu("Файл")
+
+        act_new = QAction("Новый проект", self)
+        act_new.setShortcut("Ctrl+N")
+        act_new.triggered.connect(self._new_project)
+        file_menu.addAction(act_new)
+
+        act_open = QAction("Открыть папку проекта...", self)
+        act_open.setShortcut("Ctrl+O")
+        act_open.triggered.connect(self._open_project_dialog)
+        file_menu.addAction(act_open)
+
+        act_open_file = QAction("Открыть GeoJSON файл...", self)
+        act_open_file.triggered.connect(self._open_geojson_dialog)
+        file_menu.addAction(act_open_file)
+
+        file_menu.addSeparator()
+
+        act_save = QAction("Сохранить", self)
+        act_save.setShortcut("Ctrl+S")
+        act_save.triggered.connect(self._save_project)
+        file_menu.addAction(act_save)
+
+        file_menu.addSeparator()
+
+        # Недавние проекты
+        self.recent_menu = QMenu("Недавние проекты", self)
+        file_menu.addMenu(self.recent_menu)
+        self._update_recent_menu()
+
+    def _update_recent_menu(self):
+        """Обновляет список недавних проектов в меню."""
+        self.recent_menu.clear()
+        recent = get_recent_projects()
+        if not recent:
+            act = QAction("Нет недавних проектов", self)
+            act.setEnabled(False)
+            self.recent_menu.addAction(act)
+            return
+        for path in recent:
+            name = os.path.basename(path)
+            act = QAction(f"{name}  ({path})", self)
+            act.triggered.connect(
+                lambda checked, p=path: self._load_project_from_dir(p))
+            self.recent_menu.addAction(act)
 
     def _build_left_panel(self, parent):
         panel = QFrame()
@@ -180,12 +231,6 @@ class MainWindow(QMainWindow):
         self.act_point.setShortcut("T")
         self.act_point.triggered.connect(
             lambda: self._set_tool(self.tool_point, self.act_point))
-        
-
-        act_save = QAction("💾 Сохранить", self)
-        act_save.setShortcut("Ctrl+S")
-        act_save.triggered.connect(self._save_project)
-        toolbar.addAction(act_save)
 
         for act in [self.act_pan, self.act_zoom_in, self.act_zoom_out,
                     act_home, None, self.act_select, self.act_point]:
@@ -232,6 +277,168 @@ class MainWindow(QMainWindow):
         self.canvas.setLayers([self.point_layer, self.basemap_layer])
         self.canvas.refresh()
 
+    def _auto_load_last_project(self):
+        """Автоматически загружает последний проект."""
+        last = get_last_project()
+        if last and os.path.exists(last):
+            self._load_project_from_dir(last)
+        else:
+            # Пробуем дефолтную папку data/
+            default = get_project_dir()
+            if os.path.exists(os.path.join(default, "project.json")):
+                self._load_project_from_dir(default)
+
+    def _load_project_from_dir(self, project_dir: str):
+        """Загружает проект из указанной папки."""
+        manifest = open_project_dir(project_dir)
+        if not manifest:
+            self.status.showMessage(
+                f"Не найден project.json в {project_dir}", 4000)
+            return
+
+        # Очищаем текущие объекты
+        self._clear_objects()
+        self._current_project_dir = project_dir
+
+        # Загружаем слои из манифеста
+        for layer_info in manifest.get("layers", []):
+            filepath = os.path.join(
+                project_dir, layer_info["file"])
+            data = load_geojson_file(filepath)
+            if data:
+                self._load_features_from_geojson(
+                    data, layer_info.get("floor", 1))
+
+        save_recent_project(project_dir)
+        self._update_recent_menu()
+
+        name = manifest.get("name", os.path.basename(project_dir))
+        self.setWindowTitle(f"Indoor Mapping Tool — {name}")
+        self.status.showMessage(
+            f"Проект загружен: {name}", 4000)
+
+    def _load_features_from_geojson(self, data: dict, floor: int):
+        """Добавляет объекты из GeoJSON данных в слой."""
+        crs_4326 = QgsCoordinateReferenceSystem("EPSG:4326")
+        crs_3857 = QgsCoordinateReferenceSystem("EPSG:3857")
+        transform = QgsCoordinateTransform(
+            crs_4326, crs_3857, QgsProject.instance())
+
+        for feature in data.get("features", []):
+            props = feature.get("properties", {})
+            coords = feature.get("geometry", {}).get("coordinates", [])
+            if not coords:
+                continue
+
+            pt = transform.transform(QgsPointXY(coords[0], coords[1]))
+            obj_id = props.get("id", f"P-{self._point_counter + 1:03d}")
+
+            add_point_to_layer(
+                self.point_layer, pt.x(), pt.y(),
+                obj_id=obj_id, floor=floor)
+
+            # Восстанавливаем атрибуты
+            self.point_layer.startEditing()
+            for f in self.point_layer.getFeatures():
+                if f["id"] == obj_id:
+                    for field in ["name", "type", "color"]:
+                        idx = self.point_layer.fields().indexOf(field)
+                        if idx >= 0:
+                            self.point_layer.changeAttributeValue(
+                                f.id(), idx, props.get(field, ""))
+                    break
+            self.point_layer.commitChanges()
+
+            self._point_counter += 1
+            self._objects.append({
+                "id": obj_id, "x": pt.x(), "y": pt.y(),
+                "floor": floor
+            })
+
+            item = QListWidgetItem(f"📍 {obj_id}  (эт. {floor})")
+            item.setData(Qt.UserRole, obj_id)
+            self.obj_list.addItem(item)
+
+        count = len(self._objects)
+        self.obj_count_label.setText(f"Объектов: {count}")
+        self.panel_count.setText(f"  {count} объектов")
+        self.point_layer.triggerRepaint()
+
+    def _clear_objects(self):
+        """Очищает все объекты."""
+        self._objects = []
+        self._point_counter = 0
+        self.obj_list.clear()
+        self.obj_count_label.setText("Объектов: 0")
+        self.panel_count.setText("  0 объектов")
+
+        # Очищаем слой
+        self.point_layer.startEditing()
+        self.point_layer.selectAll()
+        self.point_layer.deleteSelectedFeatures()
+        self.point_layer.commitChanges()
+        self.point_layer.triggerRepaint()
+        self.attrs_panel._show_placeholder()
+
+    def _new_project(self):
+        """Создаёт новый пустой проект."""
+        reply = QMessageBox.question(
+            self, "Новый проект",
+            "Создать новый проект? Несохранённые изменения будут потеряны.",
+            QMessageBox.Yes | QMessageBox.No)
+        if reply == QMessageBox.Yes:
+            self._clear_objects()
+            self._current_project_dir = None
+            self.setWindowTitle("Indoor Mapping Tool — Новый проект")
+            self.status.showMessage("Новый проект создан", 3000)
+
+    def _open_project_dialog(self):
+        """Диалог выбора папки проекта."""
+        folder = QFileDialog.getExistingDirectory(
+            self, "Выберите папку проекта",
+            os.path.expanduser("~"))
+        if folder:
+            self._load_project_from_dir(folder)
+
+    def _open_geojson_dialog(self):
+        """Диалог выбора конкретного GeoJSON файла."""
+        filepath, _ = QFileDialog.getOpenFileName(
+            self, "Открыть GeoJSON файл",
+            os.path.expanduser("~"),
+            "GeoJSON файлы (*.geojson);;Все файлы (*)")
+        if filepath:
+            data = load_geojson_file(filepath)
+            if data:
+                self._load_features_from_geojson(
+                    data, floor=self._current_floor)
+                self.status.showMessage(
+                    f"Загружен файл: {os.path.basename(filepath)}", 4000)
+            else:
+                self.status.showMessage("Ошибка загрузки файла", 3000)
+
+    def _save_project(self):
+        """Сохраняет проект."""
+        project_dir = self._current_project_dir or get_project_dir()
+        os.makedirs(project_dir, exist_ok=True)
+
+        path = save_layer_to_geojson(
+            self.point_layer,
+            floor=self._current_floor,
+            layer_name="points")
+
+        if path:
+            save_manifest("Мой проект", [{
+                "name": "points",
+                "floor": self._current_floor,
+                "file": f"floor_{self._current_floor}/points.geojson",
+                "type": "Point"
+            }])
+            save_recent_project(project_dir)
+            self._update_recent_menu()
+            self.status.showMessage(f"Сохранено → {path}", 5000)
+        else:
+            self.status.showMessage("Ошибка сохранения!", 3000)
+
     def _on_point_created(self, x: float, y: float):
         self._point_counter += 1
         obj_id = f"P-{self._point_counter:03d}"
@@ -245,11 +452,12 @@ class MainWindow(QMainWindow):
             "floor": self._current_floor
         })
 
-        item = QListWidgetItem(f"📍 {obj_id}  (эт. {self._current_floor})")
+        item = QListWidgetItem(
+            f"📍 {obj_id}  (эт. {self._current_floor})")
         item.setData(Qt.UserRole, obj_id)
         self.obj_list.addItem(item)
 
-        count = self._point_counter
+        count = len(self._objects)
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
         self.status.showMessage(f"Создана точка {obj_id}", 3000)
@@ -267,7 +475,6 @@ class MainWindow(QMainWindow):
             self.canvas.setExtent(new_extent)
             self.canvas.refresh()
 
-            # Открываем атрибуты в правой панели
             for feature in self.point_layer.getFeatures():
                 if feature["id"] == obj_id:
                     attrs = {
@@ -280,16 +487,12 @@ class MainWindow(QMainWindow):
             self.status.showMessage(f"Выбран объект: {obj_id}", 3000)
 
     def _on_object_selected(self, obj_id: str, attrs: dict):
-        """Двойной клик по точке на карте — открыть атрибуты."""
         self.attrs_panel.load_object(obj_id, "Point", attrs)
-
-        # Выделяем в левом списке
         for i in range(self.obj_list.count()):
             item = self.obj_list.item(i)
             if item.data(Qt.UserRole) == obj_id:
                 self.obj_list.setCurrentItem(item)
                 break
-
         self.status.showMessage(f"Выбран: {obj_id}", 3000)
 
     def _on_attrs_saved(self, obj_id: str, attrs: dict):
@@ -305,19 +508,17 @@ class MainWindow(QMainWindow):
                 break
         layer.commitChanges()
 
-        # Применяем цвет если изменился
-        from layers import apply_color_to_feature
-        apply_color_to_feature(self.point_layer, obj_id,
-                               attrs.get("color", ""))
+        apply_color_to_feature(
+            self.point_layer, obj_id, attrs.get("color", ""))
         layer.triggerRepaint()
 
         new_id = attrs.get("id", obj_id)
         for obj in self._objects:
             if obj["id"] == obj_id:
                 obj.update(attrs)
+                obj["id"] = new_id
                 break
 
-        # Обновляем подпись в левом списке
         for i in range(self.obj_list.count()):
             item = self.obj_list.item(i)
             if item.data(Qt.UserRole) == obj_id:
@@ -326,12 +527,10 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.UserRole, new_id)
                 break
 
-        # Обновляем заголовок правой панели
         self.attrs_panel.header.setText(f"  Атрибуты  —  {new_id}")
         self.attrs_panel._obj_id = new_id
-
         self.status.showMessage(
-            f"Атрибуты объекта {obj_id} сохранены", 3000)
+            f"Атрибуты объекта {new_id} сохранены", 3000)
 
     def _on_mouse_move(self, point):
         crs_3857 = QgsCoordinateReferenceSystem("EPSG:3857")
@@ -341,27 +540,6 @@ class MainWindow(QMainWindow):
         pt = transform.transform(point)
         self.coord_label.setText(
             f"Lon: {pt.x():.5f}  Lat: {pt.y():.5f}")
-        
-    def _save_project(self):
-        """Сохраняет все объекты в GeoJSON."""
-        path = save_layer_to_geojson(
-            self.point_layer,
-            floor=self._current_floor,
-            layer_name="points"
-        )
-        if path:
-            save_manifest("Мой проект", [
-                {
-                    "name": "points",
-                    "floor": self._current_floor,
-                    "file": f"floor_{self._current_floor}/points.geojson",
-                    "type": "Point"
-                }
-            ])
-            self.status.showMessage(
-                f"Проект сохранён → {path}", 5000)
-        else:
-            self.status.showMessage("Ошибка сохранения!", 3000)
 
 
 def main():
