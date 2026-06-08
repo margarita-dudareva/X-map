@@ -193,3 +193,45 @@ class PolygonTool(QgsMapTool):
     def deactivate(self):
         self._reset()
         super().deactivate()
+
+
+class DeleteTool(QgsMapTool):
+    """Инструмент удаления объекта по клику."""
+    object_deleted = pyqtSignal(str, str)  # obj_id, geom_type
+
+    def __init__(self, canvas, layers_getter):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self.get_layers = layers_getter
+
+    def canvasReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        point = self.toMapCoordinates(event.pos())
+        radius = self.canvas.mapUnitsPerPixel() * 15
+        search_rect = QgsRectangle(
+            point.x() - radius, point.y() - radius,
+            point.x() + radius, point.y() + radius)
+
+        layers = self.get_layers()
+        type_map = {
+            "point":   "Point",
+            "line":    "Line",
+            "polygon": "Polygon"
+        }
+        for layer_name, layer in layers.items():
+            for feature in layer.getFeatures():
+                geom = feature.geometry()
+                if not geom:
+                    continue
+                # Проверяем попадание в объект
+                if (geom.type() == 0 and  # Point
+                        search_rect.contains(geom.asPoint())):
+                    self.object_deleted.emit(
+                        feature["id"], type_map[layer_name])
+                    return
+                elif geom.type() in (1, 2):  # Line or Polygon
+                    if geom.boundingBox().intersects(search_rect):
+                        self.object_deleted.emit(
+                            feature["id"], type_map[layer_name])
+                        return

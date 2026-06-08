@@ -26,7 +26,7 @@ from layers import (
     create_line_layer, add_line_to_layer,
     create_polygon_layer, add_polygon_to_layer
 )
-from tools import PointTool, SelectTool, LineTool, PolygonTool
+from tools import PointTool, SelectTool, LineTool, PolygonTool, DeleteTool
 from attrs_panel import AttrsPanel
 from storage import (
     save_layer_to_geojson, save_manifest,
@@ -96,6 +96,18 @@ class MainWindow(QMainWindow):
         self.tool_line.line_created.connect(self._on_line_created)
         self.tool_polygon = PolygonTool(self.canvas)
         self.tool_polygon.polygon_created.connect(self._on_polygon_created)
+        self.tool_delete = DeleteTool(
+            self.canvas,
+            lambda: {
+                "point":   self.point_layer,
+                "line":    self.line_layer,
+                "polygon": self.polygon_layer
+            }
+        )
+        self.tool_delete.object_deleted.connect(self._on_object_deleted)
+
+        # История для Ctrl+Z
+        self._undo_stack = []
 
         # Меню и тулбар
         self._build_menu()
@@ -116,6 +128,11 @@ class MainWindow(QMainWindow):
 
         self.canvas.xyCoordinates.connect(self._on_mouse_move)
         self.canvas.setMapTool(self.tool_pan)
+        # Ctrl+Z — отмена
+        from qgis.PyQt.QtWidgets import QShortcut
+        from qgis.PyQt.QtGui import QKeySequence
+        undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), self)
+        undo_shortcut.activated.connect(self._undo)
 
         # Загружаем последний проект
         self._auto_load_last_project()
@@ -267,10 +284,24 @@ class MainWindow(QMainWindow):
             else:
                 toolbar.addAction(act)
 
+        self.act_delete = QAction("🗑 Удалить", self)
+        self.act_delete.setCheckable(True)
+        self.act_delete.setShortcut("D")
+        self.act_delete.triggered.connect(
+            lambda: self._set_tool(self.tool_delete, self.act_delete))
+
+        for act in [self.act_pan, self.act_zoom_in, self.act_zoom_out,
+                    act_home, None, self.act_select, self.act_point,
+                    self.act_line, self.act_polygon, self.act_delete]:
+            if act is None:
+                toolbar.addSeparator()
+            else:
+                toolbar.addAction(act)
+
         self.toolbar_actions = [
             self.act_pan, self.act_zoom_in, self.act_zoom_out,
             self.act_select, self.act_point,
-            self.act_line, self.act_polygon
+            self.act_line, self.act_polygon, self.act_delete
         ]
 
     def _set_tool(self, tool, action):
@@ -573,8 +604,25 @@ class MainWindow(QMainWindow):
 
         self._objects.append({
             "id": obj_id, "x": x, "y": y,
-            "floor": self._current_floor
+            "floor": self._current_floor, "geom_type": "Point"
         })
+
+        # Сохраняем для Ctrl+Z
+        self._undo_stack.append({
+            "action": "create",
+            "obj_id": obj_id,
+            "geom_type": "Point"
+        })
+
+        item = QListWidgetItem(
+            f"📍 {obj_id}  (эт. {self._current_floor})")
+        item.setData(Qt.UserRole, obj_id)
+        self.obj_list.addItem(item)
+
+        count = len(self._objects)
+        self.obj_count_label.setText(f"Объектов: {count}")
+        self.panel_count.setText(f"  {count} объектов")
+        self.status.showMessage(f"Создана точка {obj_id}", 3000)
 
         item = QListWidgetItem(
             f"📍 {obj_id}  (эт. {self._current_floor})")
@@ -722,6 +770,14 @@ class MainWindow(QMainWindow):
             "id": obj_id, "floor": self._current_floor,
             "geom_type": "Line"
         })
+
+        # Сохраняем для Ctrl+Z
+        self._undo_stack.append({
+            "action": "create",
+            "obj_id": obj_id,
+            "geom_type": "Line"
+        })
+
         item = QListWidgetItem(
             f"〰 {obj_id}  (эт. {self._current_floor})")
         item.setData(Qt.UserRole, obj_id)
@@ -741,6 +797,14 @@ class MainWindow(QMainWindow):
             "id": obj_id, "floor": self._current_floor,
             "geom_type": "Polygon"
         })
+
+        # Сохраняем для Ctrl+Z
+        self._undo_stack.append({
+            "action": "create",
+            "obj_id": obj_id,
+            "geom_type": "Polygon"
+        })
+
         item = QListWidgetItem(
             f"⬡ {obj_id}  (эт. {self._current_floor})")
         item.setData(Qt.UserRole, obj_id)
@@ -749,6 +813,123 @@ class MainWindow(QMainWindow):
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
         self.status.showMessage(f"Создан полигон {obj_id}", 3000)
+
+
+    def _on_object_deleted(self, obj_id: str, geom_type: str):
+        """Удаляет объект из слоя и списка."""
+        layer = self._get_layer_by_type(geom_type)
+        if not layer:
+            return
+
+        # Сохраняем для отмены
+        snapshot = None
+        layer.startEditing()
+        for feature in layer.getFeatures():
+            if feature["id"] == obj_id:
+                snapshot = {
+                    "obj_id": obj_id,
+                    "geom_type": geom_type,
+                    "geom_wkt": feature.geometry().asWkt(),
+                    "attrs": {
+                        field.name(): feature[field.name()]
+                        for field in layer.fields()
+                    }
+                }
+                layer.deleteFeature(feature.id())
+                break
+        layer.commitChanges()
+        layer.triggerRepaint()
+
+        if snapshot:
+            snapshot["action"] = "delete"
+            self._undo_stack.append(snapshot)
+
+        # Убираем из списка
+        for i in range(self.obj_list.count()):
+            item = self.obj_list.item(i)
+            if item.data(Qt.UserRole) == obj_id:
+                self.obj_list.takeItem(i)
+                break
+
+        self._objects = [
+            o for o in self._objects if o["id"] != obj_id]
+
+        count = len(self._objects)
+        self.obj_count_label.setText(f"Объектов: {count}")
+        self.panel_count.setText(f"  {count} объектов")
+        self.attrs_panel._show_placeholder()
+        self.status.showMessage(
+            f"Удалён объект {obj_id}. Ctrl+Z — отменить", 4000)
+
+    def _undo(self):
+        """Отменяет последнее действие (создание или удаление)."""
+        if not self._undo_stack:
+            self.status.showMessage("Нечего отменять", 2000)
+            return
+
+        snapshot = self._undo_stack.pop()
+        action = snapshot.get("action", "delete")
+        obj_id = snapshot["obj_id"]
+        geom_type = snapshot["geom_type"]
+        layer = self._get_layer_by_type(geom_type)
+        if not layer:
+            return
+
+        if action == "create":
+            # Отменяем создание — удаляем объект
+            layer.startEditing()
+            for feature in layer.getFeatures():
+                if feature["id"] == obj_id:
+                    layer.deleteFeature(feature.id())
+                    break
+            layer.commitChanges()
+            layer.triggerRepaint()
+
+            for i in range(self.obj_list.count()):
+                item = self.obj_list.item(i)
+                if item.data(Qt.UserRole) == obj_id:
+                    self.obj_list.takeItem(i)
+                    break
+
+            self._objects = [
+                o for o in self._objects if o["id"] != obj_id]
+            self.status.showMessage(
+                f"Отменено создание {obj_id}", 3000)
+
+        elif action == "delete":
+            # Отменяем удаление — восстанавливаем объект
+            from qgis.core import QgsGeometry, QgsFeature
+            attrs = snapshot["attrs"]
+            feature = QgsFeature(layer.fields())
+            feature.setGeometry(
+                QgsGeometry.fromWkt(snapshot["geom_wkt"]))
+            for field, value in attrs.items():
+                idx = layer.fields().indexOf(field)
+                if idx >= 0:
+                    feature.setAttribute(field, value)
+
+            layer.dataProvider().addFeatures([feature])
+            layer.updateExtents()
+            layer.triggerRepaint()
+
+            floor = attrs.get("floor", 1)
+            icon = "📍" if geom_type == "Point" else \
+                   "〰" if geom_type == "Line" else "⬡"
+            item = QListWidgetItem(
+                f"{icon} {obj_id}  (эт. {floor})")
+            item.setData(Qt.UserRole, obj_id)
+            self.obj_list.addItem(item)
+
+            self._objects.append({
+                "id": obj_id, "floor": floor,
+                "geom_type": geom_type
+            })
+            self.status.showMessage(
+                f"Восстановлен объект {obj_id}", 3000)
+
+        count = len(self._objects)
+        self.obj_count_label.setText(f"Объектов: {count}")
+        self.panel_count.setText(f"  {count} объектов")
 
 
 def main():
