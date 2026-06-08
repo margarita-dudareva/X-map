@@ -18,7 +18,7 @@ from qgis.gui import QgsMapCanvas, QgsMapToolPan, QgsMapToolZoom
 from layers import (
     create_point_layer, create_line_layer, create_polygon_layer
 )
-from tools import PointTool, SelectTool, LineTool, PolygonTool, DeleteTool
+from tools import PointTool, SelectTool, LineTool, PolygonTool, DeleteTool, EditGeomTool
 from attrs_panel import AttrsPanel
 from canvas_manager import CanvasManager
 from snapping import SnappingManager
@@ -104,6 +104,16 @@ class MainWindow(QMainWindow):
                      "line":  self.line_layer,
                      "polygon": self.polygon_layer}
         )
+        tool_edit_geom = EditGeomTool(
+            self.canvas,
+            lambda: {"point":   self.point_layer,
+                     "line":    self.line_layer,
+                     "polygon": self.polygon_layer}
+        )
+        tool_edit_geom.geom_changed.connect(
+            lambda obj_id, gt, geom:
+                self.status.showMessage(
+                    f"Геометрия {obj_id} изменена", 3000))
 
         tool_point.point_created.connect(self.obj_mgr.create_point)
         tool_line.line_created.connect(self.obj_mgr.create_line)
@@ -124,6 +134,7 @@ class MainWindow(QMainWindow):
             "line":     tool_line,
             "polygon":  tool_polygon,
             "delete":   tool_delete,
+            "edit_geom": tool_edit_geom,
         }
 
         # ── Тулбар и меню ─────────────────────────────────────────────────────

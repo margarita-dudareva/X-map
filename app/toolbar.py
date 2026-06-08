@@ -32,6 +32,7 @@ class AppToolbar(QObject):
             ("line",    "〰 Линия",        "L",   True),
             ("polygon", "⬡ Полигон",      "G",   True),
             ("delete",  "🗑 Удалить",      "D",   True),
+            ("edit_geom", "✏ Вершины",    "E",   True),
         ]
 
         for item in defs:

@@ -6,7 +6,6 @@ from qgis.core import (
 from qgis.PyQt.QtCore import pyqtSignal, Qt
 from qgis.PyQt.QtGui import QColor
 
-
 class PointTool(QgsMapTool):
     """Инструмент создания точек по клику на карте."""
     point_created = pyqtSignal(float, float)
@@ -245,3 +244,113 @@ class DeleteTool(QgsMapTool):
                         self.object_deleted.emit(
                             feature["id"], type_map[layer_name])
                         return
+                    
+class EditGeomTool(QgsMapTool):
+    """Инструмент редактирования геометрии — перетаскивание вершин."""
+
+    geom_changed = pyqtSignal(str, str, object)  # obj_id, geom_type, новая геометрия
+
+    def __init__(self, canvas, layers_getter):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self.get_layers = layers_getter
+
+        self._selected_feature = None
+        self._selected_layer   = None
+        self._selected_geom_type = None
+        self._vertex_index     = -1
+        self._dragging         = False
+
+        # Маркер выбранной вершины
+        self._rubber = QgsRubberBand(canvas, QgsWkbTypes.PointGeometry)
+        self._rubber.setColor(QColor("#E24B4A"))
+        self._rubber.setWidth(8)
+
+        # Предпросмотр изменённой геометрии
+        self._preview = QgsRubberBand(canvas, QgsWkbTypes.LineGeometry)
+        self._preview.setColor(QColor("#E24B4A"))
+        self._preview.setWidth(2)
+        self._preview.setLineStyle(Qt.DashLine)
+
+    def canvasPressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        point = self.toMapCoordinates(event.pos())
+        radius = self.canvas.mapUnitsPerPixel() * 15
+
+        # Ищем вершину в радиусе клика
+        layers = self.get_layers()
+        for geom_type, layer in layers.items():
+            for feature in layer.getFeatures():
+                geom = feature.geometry()
+                if not geom:
+                    continue
+                vertices = list(geom.vertices())
+                for i, vertex in enumerate(vertices):
+                    if abs(vertex.x() - point.x()) < radius and \
+                       abs(vertex.y() - point.y()) < radius:
+                        self._selected_feature  = feature
+                        self._selected_layer    = layer
+                        self._selected_geom_type = geom_type
+                        self._vertex_index      = i
+                        self._dragging          = True
+                        self._preview.reset(QgsWkbTypes.LineGeometry)
+                        self._rubber.reset(QgsWkbTypes.PointGeometry)
+                        self._rubber.addPoint(
+                            QgsPointXY(vertex.x(), vertex.y()))
+                        return
+
+    def canvasMoveEvent(self, event):
+        if not self._dragging:
+            return
+        point = self.toMapCoordinates(event.pos())
+        snapped = self.canvas.snappingUtils().snapToMap(event.pos())
+        if snapped.isValid():
+            point = snapped.point()
+
+        # Обновляем маркер вершины
+        self._rubber.reset(QgsWkbTypes.PointGeometry)
+        self._rubber.addPoint(point)
+
+        # Показываем предпросмотр изменённой геометрии
+        if not self._preview:
+            return
+        geom = self._selected_feature.geometry()
+        geom_copy = QgsGeometry(geom)
+        geom_copy.moveVertex(point.x(), point.y(), self._vertex_index)
+        self._preview.setToGeometry(geom_copy)
+
+    def canvasReleaseEvent(self, event):
+        if not self._dragging or event.button() != Qt.LeftButton:
+            return
+        self._dragging = False
+        self._rubber.reset(QgsWkbTypes.PointGeometry)
+        self._preview.reset(QgsWkbTypes.LineGeometry)
+
+        point = self.toMapCoordinates(event.pos())
+        snapped = self.canvas.snappingUtils().snapToMap(event.pos())
+        if snapped.isValid():
+            point = snapped.point()
+
+        # Обновляем геометрию
+        layer   = self._selected_layer
+        feature = self._selected_feature
+        geom    = feature.geometry()
+
+        geom.moveVertex(point.x(), point.y(), self._vertex_index)
+
+        layer.startEditing()
+        layer.changeGeometry(feature.id(), geom)
+        layer.commitChanges()
+        layer.triggerRepaint()
+
+        obj_id = feature["id"]
+        gt_map = {"point": "Point", "line": "Line", "polygon": "Polygon"}
+        geom_type = gt_map.get(self._selected_geom_type, "Point")
+        self.geom_changed.emit(obj_id, geom_type, geom)
+
+    def deactivate(self):
+        self._rubber.reset(QgsWkbTypes.PointGeometry)
+        self._preview.reset(QgsWkbTypes.LineGeometry)
+        self._dragging = False
+        super().deactivate()
