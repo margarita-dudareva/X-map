@@ -1,6 +1,10 @@
-from qgis.gui import QgsMapTool
-from qgis.core import QgsRectangle
+from qgis.gui import QgsMapTool, QgsRubberBand
+from qgis.core import (
+    QgsRectangle, QgsPointXY, QgsGeometry,
+    QgsWkbTypes, QgsProject
+)
 from qgis.PyQt.QtCore import pyqtSignal, Qt
+from qgis.PyQt.QtGui import QColor
 
 
 class PointTool(QgsMapTool):
@@ -46,3 +50,146 @@ class SelectTool(QgsMapTool):
                 }
                 self.object_selected.emit(feature["id"], attrs)
                 return
+
+
+class LineTool(QgsMapTool):
+    """Инструмент создания линий с предпросмотром."""
+    line_created = pyqtSignal(list)
+
+    def __init__(self, canvas):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self._points = []
+
+        # Зафиксированные отрезки
+        self._rubber = QgsRubberBand(
+            canvas, QgsWkbTypes.LineGeometry)
+        self._rubber.setColor(QColor("#185FA5"))
+        self._rubber.setWidth(2)
+
+        # Предпросмотр — линия от последней точки до курсора
+        self._rubber_preview = QgsRubberBand(
+            canvas, QgsWkbTypes.LineGeometry)
+        self._rubber_preview.setColor(QColor("#185FA5"))
+        self._rubber_preview.setWidth(1)
+        self._rubber_preview.setLineStyle(Qt.DashLine)
+
+    def canvasMoveEvent(self, event):
+        if not self._points:
+            return
+        point = self.toMapCoordinates(event.pos())
+        self._rubber_preview.reset(QgsWkbTypes.LineGeometry)
+        self._rubber_preview.addPoint(self._points[-1])
+        self._rubber_preview.addPoint(point)
+
+    def canvasReleaseEvent(self, event):
+        point = self.toMapCoordinates(event.pos())
+        if event.button() == Qt.LeftButton:
+            self._points.append(point)
+            self._rubber.addPoint(point)
+        elif event.button() == Qt.RightButton:
+            if len(self._points) >= 2:
+                self.line_created.emit(list(self._points))
+            self._reset()
+
+    def canvasDoubleClickEvent(self, event):
+        if len(self._points) >= 2:
+            self.line_created.emit(list(self._points))
+        self._reset()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._reset()
+        elif event.key() == Qt.Key_Return:
+            if len(self._points) >= 2:
+                self.line_created.emit(list(self._points))
+            self._reset()
+
+    def _reset(self):
+        self._points = []
+        self._rubber.reset(QgsWkbTypes.LineGeometry)
+        self._rubber_preview.reset(QgsWkbTypes.LineGeometry)
+
+    def deactivate(self):
+        self._reset()
+        super().deactivate()
+
+
+class PolygonTool(QgsMapTool):
+    """Инструмент создания полигонов с предпросмотром."""
+    polygon_created = pyqtSignal(list)
+
+    def __init__(self, canvas):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self._points = []
+
+        # Зафиксированный контур
+        self._rubber = QgsRubberBand(
+            canvas, QgsWkbTypes.PolygonGeometry)
+        self._rubber.setColor(QColor("#185FA5"))
+        self._rubber.setFillColor(QColor(24, 95, 165, 40))
+        self._rubber.setWidth(2)
+
+        # Предпросмотр — линия от последней точки до курсора
+        self._rubber_preview = QgsRubberBand(
+            canvas, QgsWkbTypes.LineGeometry)
+        self._rubber_preview.setColor(QColor("#185FA5"))
+        self._rubber_preview.setWidth(1)
+        self._rubber_preview.setLineStyle(Qt.DashLine)
+
+        # Замыкающая линия — от курсора до первой точки
+        self._rubber_close = QgsRubberBand(
+            canvas, QgsWkbTypes.LineGeometry)
+        self._rubber_close.setColor(QColor("#185FA5"))
+        self._rubber_close.setWidth(1)
+        self._rubber_close.setLineStyle(Qt.DotLine)
+
+    def canvasMoveEvent(self, event):
+        if not self._points:
+            return
+        point = self.toMapCoordinates(event.pos())
+
+        # Линия от последней точки до курсора
+        self._rubber_preview.reset(QgsWkbTypes.LineGeometry)
+        self._rubber_preview.addPoint(self._points[-1])
+        self._rubber_preview.addPoint(point)
+
+        # Замыкающая линия от курсора до первой точки
+        if len(self._points) >= 2:
+            self._rubber_close.reset(QgsWkbTypes.LineGeometry)
+            self._rubber_close.addPoint(point)
+            self._rubber_close.addPoint(self._points[0])
+
+    def canvasReleaseEvent(self, event):
+        point = self.toMapCoordinates(event.pos())
+        if event.button() == Qt.LeftButton:
+            self._points.append(point)
+            self._rubber.addPoint(point)
+        elif event.button() == Qt.RightButton:
+            if len(self._points) >= 3:
+                self.polygon_created.emit(list(self._points))
+            self._reset()
+
+    def canvasDoubleClickEvent(self, event):
+        if len(self._points) >= 3:
+            self.polygon_created.emit(list(self._points))
+        self._reset()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._reset()
+        elif event.key() == Qt.Key_Return:
+            if len(self._points) >= 3:
+                self.polygon_created.emit(list(self._points))
+            self._reset()
+
+    def _reset(self):
+        self._points = []
+        self._rubber.reset(QgsWkbTypes.PolygonGeometry)
+        self._rubber_preview.reset(QgsWkbTypes.LineGeometry)
+        self._rubber_close.reset(QgsWkbTypes.LineGeometry)
+
+    def deactivate(self):
+        self._reset()
+        super().deactivate()

@@ -1,16 +1,13 @@
 from qgis.PyQt.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QFrame,
-    QPushButton, QScrollArea
+    QPushButton, QScrollArea, QDoubleSpinBox
 )
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 
 
 class AttrsPanel(QWidget):
-    """Правая панель атрибутов выбранного объекта."""
-
-    # Сигнал: атрибуты изменены {field: value}
-    attrs_saved = pyqtSignal(str, dict)  # obj_id, attrs
+    attrs_saved = pyqtSignal(str, dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -28,7 +25,6 @@ class AttrsPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Заголовок
         self.header = QLabel("  Атрибуты")
         self.header.setFixedHeight(34)
         self.header.setStyleSheet(
@@ -36,7 +32,6 @@ class AttrsPanel(QWidget):
             "border-bottom:1px solid #ddd;")
         layout.addWidget(self.header)
 
-        # Тип объекта
         self.type_badge = QLabel("")
         self.type_badge.setFixedHeight(24)
         self.type_badge.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -45,7 +40,6 @@ class AttrsPanel(QWidget):
             "padding-right:8px; border-bottom:1px solid #ddd;")
         layout.addWidget(self.type_badge)
 
-        # Прокручиваемая область с полями
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -60,7 +54,6 @@ class AttrsPanel(QWidget):
         scroll.setWidget(self.fields_widget)
         layout.addWidget(scroll)
 
-        # Кнопка сохранить
         self.btn_save = QPushButton("💾 Сохранить")
         self.btn_save.setFixedHeight(34)
         self.btn_save.setEnabled(False)
@@ -75,7 +68,6 @@ class AttrsPanel(QWidget):
         self.btn_save.clicked.connect(self._on_save)
         layout.addWidget(self.btn_save)
 
-        # Заглушка когда ничего не выбрано
         self._show_placeholder()
 
     def _show_placeholder(self):
@@ -89,35 +81,41 @@ class AttrsPanel(QWidget):
 
     def _clear_fields(self):
         self._editors = {}
-        # Удаляем все виджеты кроме stretch
         while self.fields_layout.count() > 1:
             item = self.fields_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
 
+    # Поля с колёсиком для числовых значений
+    SPINNER_FIELDS = {"stroke_width", "width", "floor"}
+
     def load_object(self, obj_id: str, geom_type: str, attrs: dict):
-        """Загружает атрибуты объекта в панель."""
         self._obj_id = obj_id
         self._clear_fields()
 
         self.header.setText(f"  Атрибуты  —  {obj_id}")
         self.type_badge.setText(f"{geom_type}  ")
 
-        # Системные поля
         self._add_section("Системные")
         system_fields = ["id", "floor"]
         for field in system_fields:
             val = attrs.get(field, "")
-            self._add_field_row(field, str(val) if val is not None else "",
-                                    readonly=False)
+            if field in self.SPINNER_FIELDS:
+                self._add_spinner_row(field, val, min_val=0, max_val=99)
+            else:
+                self._add_field_row(field, str(val) if val is not None else "")
 
-        # Пользовательские поля
         user_fields = [f for f in attrs if f not in system_fields]
         if user_fields:
             self._add_section("Пользовательские")
             for field in user_fields:
                 val = attrs.get(field, "")
-                self._add_field_row(field, str(val) if val is not None else "")
+                if field in self.SPINNER_FIELDS:
+                    self._add_spinner_row(
+                        field, val, min_val=0.0, max_val=50.0, step=0.5)
+                else:
+                    self._add_field_row(
+                        field, str(val) if val is not None else "")
 
         self.btn_save.setEnabled(True)
 
@@ -147,24 +145,65 @@ class AttrsPanel(QWidget):
         editor.setStyleSheet(f"""
             QLineEdit {{
                 border:none; background:transparent;
-                font-size:12px; color:{'#555' if readonly else '#0C447C'};
+                font-size:12px;
+                color:{'#555' if readonly else '#0C447C'};
                 padding:0;
             }}
-            QLineEdit:focus {{
-                border-bottom:1px solid #185FA5;
-            }}
+            QLineEdit:focus {{ border-bottom:1px solid #185FA5; }}
         """)
 
         row_layout.addWidget(key_lbl)
         row_layout.addWidget(editor)
         self.fields_layout.insertWidget(
             self.fields_layout.count() - 1, row)
-
         self._editors[field] = editor
+
+    def _add_spinner_row(self, field: str, value,
+                          min_val=0.0, max_val=100.0, step=1.0):
+        row = QWidget()
+        row.setFixedHeight(42)
+        row.setStyleSheet("border-bottom:1px solid #eee;")
+        row_layout = QVBoxLayout(row)
+        row_layout.setContentsMargins(8, 4, 8, 4)
+        row_layout.setSpacing(1)
+
+        key_lbl = QLabel(field)
+        key_lbl.setStyleSheet("font-size:10px; color:#999;")
+
+        spinner = QDoubleSpinBox()
+        spinner.setMinimum(min_val)
+        spinner.setMaximum(max_val)
+        spinner.setSingleStep(step)
+        spinner.setDecimals(1)
+        spinner.setStyleSheet("""
+            QDoubleSpinBox {
+                border:none; background:transparent;
+                font-size:12px; color:#0C447C; padding:0;
+            }
+            QDoubleSpinBox:focus {
+                border-bottom:1px solid #185FA5;
+            }
+        """)
+
+        try:
+            spinner.setValue(float(value) if value else 0.0)
+        except (ValueError, TypeError):
+            spinner.setValue(0.0)
+
+        spinner.valueChanged.connect(self._on_save)
+        row_layout.addWidget(key_lbl)
+        row_layout.addWidget(spinner)
+        self.fields_layout.insertWidget(
+            self.fields_layout.count() - 1, row)
+        self._editors[field] = spinner
 
     def _on_save(self):
         if not self._obj_id:
             return
-        attrs = {field: editor.text()
-                 for field, editor in self._editors.items()}
+        attrs = {}
+        for field, editor in self._editors.items():
+            if isinstance(editor, QDoubleSpinBox):
+                attrs[field] = editor.value()
+            else:
+                attrs[field] = editor.text()
         self.attrs_saved.emit(self._obj_id, attrs)

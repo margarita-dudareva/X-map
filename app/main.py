@@ -21,8 +21,12 @@ from qgis.PyQt.QtWidgets import (
 from qgis.PyQt.QtCore import Qt
 from qgis.gui import QgsMapCanvas, QgsMapToolPan, QgsMapToolZoom
 
-from layers import create_point_layer, add_point_to_layer, apply_color_to_feature
-from tools import PointTool, SelectTool
+from layers import (
+    create_point_layer, add_point_to_layer, apply_color_to_feature,
+    create_line_layer, add_line_to_layer,
+    create_polygon_layer, add_polygon_to_layer
+)
+from tools import PointTool, SelectTool, LineTool, PolygonTool
 from attrs_panel import AttrsPanel
 from storage import (
     save_layer_to_geojson, save_manifest,
@@ -88,6 +92,10 @@ class MainWindow(QMainWindow):
         self.tool_point.point_created.connect(self._on_point_created)
         self.tool_select = SelectTool(self.canvas, lambda: self.point_layer)
         self.tool_select.object_selected.connect(self._on_object_selected)
+        self.tool_line = LineTool(self.canvas)
+        self.tool_line.line_created.connect(self._on_line_created)
+        self.tool_polygon = PolygonTool(self.canvas)
+        self.tool_polygon.polygon_created.connect(self._on_polygon_created)
 
         # Меню и тулбар
         self._build_menu()
@@ -96,6 +104,13 @@ class MainWindow(QMainWindow):
         # Подложка и слой точек
         self._load_basemap()
         self.point_layer = create_point_layer("points_floor_1")
+        # Слои линий и полигонов
+        self.line_layer = create_line_layer("lines_floor_1")
+        QgsProject.instance().addMapLayer(self.line_layer)
+        self.polygon_layer = create_polygon_layer("polygons_floor_1")
+        QgsProject.instance().addMapLayer(self.polygon_layer)
+        self._line_counter = 0
+        self._poly_counter = 0
         QgsProject.instance().addMapLayer(self.point_layer)
         self._update_canvas_layers()
 
@@ -231,9 +246,22 @@ class MainWindow(QMainWindow):
         self.act_point.setShortcut("T")
         self.act_point.triggered.connect(
             lambda: self._set_tool(self.tool_point, self.act_point))
+        
+        self.act_line = QAction("〰 Линия", self)
+        self.act_line.setCheckable(True)
+        self.act_line.setShortcut("L")
+        self.act_line.triggered.connect(
+            lambda: self._set_tool(self.tool_line, self.act_line))
+
+        self.act_polygon = QAction("⬡ Полигон", self)
+        self.act_polygon.setCheckable(True)
+        self.act_polygon.setShortcut("G")
+        self.act_polygon.triggered.connect(
+            lambda: self._set_tool(self.tool_polygon, self.act_polygon))
 
         for act in [self.act_pan, self.act_zoom_in, self.act_zoom_out,
-                    act_home, None, self.act_select, self.act_point]:
+                    act_home, None, self.act_select, self.act_point,
+                    self.act_line, self.act_polygon]:
             if act is None:
                 toolbar.addSeparator()
             else:
@@ -241,7 +269,8 @@ class MainWindow(QMainWindow):
 
         self.toolbar_actions = [
             self.act_pan, self.act_zoom_in, self.act_zoom_out,
-            self.act_select, self.act_point
+            self.act_select, self.act_point,
+            self.act_line, self.act_polygon
         ]
 
     def _set_tool(self, tool, action):
@@ -274,7 +303,12 @@ class MainWindow(QMainWindow):
         print("Подложка загружена OK")
 
     def _update_canvas_layers(self):
-        self.canvas.setLayers([self.point_layer, self.basemap_layer])
+        self.canvas.setLayers([
+            self.point_layer,
+            self.line_layer,
+            self.polygon_layer,
+            self.basemap_layer
+        ])
         self.canvas.refresh()
 
     def _auto_load_last_project(self):
@@ -469,22 +503,39 @@ class MainWindow(QMainWindow):
             current_extent = self.canvas.extent()
             half_w = current_extent.width() / 2
             half_h = current_extent.height() / 2
-            new_extent = QgsRectangle(
-                obj["x"] - half_w, obj["y"] - half_h,
-                obj["x"] + half_w, obj["y"] + half_h)
-            self.canvas.setExtent(new_extent)
-            self.canvas.refresh()
 
-            for feature in self.point_layer.getFeatures():
-                if feature["id"] == obj_id:
-                    attrs = {
-                        field.name(): feature[field.name()]
-                        for field in self.point_layer.fields()
-                    }
-                    self.attrs_panel.load_object(obj_id, "Point", attrs)
-                    break
+            # Для точек — центрируем по координатам
+            if "x" in obj and "y" in obj:
+                new_extent = QgsRectangle(
+                    obj["x"] - half_w, obj["y"] - half_h,
+                    obj["x"] + half_w, obj["y"] + half_h)
+                self.canvas.setExtent(new_extent)
+                self.canvas.refresh()
+
+            # Открываем атрибуты
+            geom_type = obj.get("geom_type", "Point")
+            layer = self._get_layer_by_type(geom_type)
+            if layer:
+                for feature in layer.getFeatures():
+                    if feature["id"] == obj_id:
+                        attrs = {
+                            field.name(): feature[field.name()]
+                            for field in layer.fields()
+                        }
+                        self.attrs_panel.load_object(
+                            obj_id, geom_type, attrs)
+                        break
 
             self.status.showMessage(f"Выбран объект: {obj_id}", 3000)
+
+    def _get_layer_by_type(self, geom_type: str):
+        if geom_type == "Point":
+            return self.point_layer
+        elif geom_type == "Line":
+            return self.line_layer
+        elif geom_type == "Polygon":
+            return self.polygon_layer
+        return None       
 
     def _on_object_selected(self, obj_id: str, attrs: dict):
         self.attrs_panel.load_object(obj_id, "Point", attrs)
@@ -496,34 +547,63 @@ class MainWindow(QMainWindow):
         self.status.showMessage(f"Выбран: {obj_id}", 3000)
 
     def _on_attrs_saved(self, obj_id: str, attrs: dict):
-        layer = self.point_layer
-        layer.startEditing()
-        for feature in layer.getFeatures():
-            if feature["id"] == obj_id:
-                for field, value in attrs.items():
-                    idx = layer.fields().indexOf(field)
-                    if idx >= 0:
-                        layer.changeAttributeValue(
-                            feature.id(), idx, value)
-                break
-        layer.commitChanges()
+        obj = next((o for o in self._objects if o["id"] == obj_id), None)
+        if not obj:
+            return
+        geom_type = obj.get("geom_type", "Point")
+        layer = self._get_layer_by_type(geom_type)
+        if not layer:
+            return
 
-        apply_color_to_feature(
-            self.point_layer, obj_id, attrs.get("color", ""))
-        layer.triggerRepaint()
+        try:
+            layer.startEditing()
+            for feature in layer.getFeatures():
+                if feature["id"] == obj_id:
+                    for field, value in attrs.items():
+                        idx = layer.fields().indexOf(field)
+                        if idx >= 0:
+                            field_type = layer.fields().field(idx).type()
+                            from qgis.PyQt.QtCore import QVariant
+                            if field_type == QVariant.Int:
+                                try:
+                                    value = int(value)
+                                except (ValueError, TypeError):
+                                    value = 0
+                            elif field_type == QVariant.Double:
+                                try:
+                                    value = float(value)
+                                except (ValueError, TypeError):
+                                    value = 0.0
+                            layer.changeAttributeValue(
+                                feature.id(), idx, value)
+                    break
+            layer.commitChanges()
+        except Exception as e:
+            print(f"Ошибка сохранения атрибутов: {e}")
+            layer.rollBack()
+
+        try:
+            stroke_width = float(attrs.get("stroke_width", 1.5) or 1.5)
+        except (TypeError, ValueError):
+            stroke_width = 1.5
+        apply_color_to_feature(layer, attrs.get("color", ""), stroke_width)
+        self.canvas.clearCache()
+        self.canvas.refresh()
 
         new_id = attrs.get("id", obj_id)
-        for obj in self._objects:
-            if obj["id"] == obj_id:
-                obj.update(attrs)
-                obj["id"] = new_id
+        for o in self._objects:
+            if o["id"] == obj_id:
+                o.update(attrs)
+                o["id"] = new_id
                 break
 
         for i in range(self.obj_list.count()):
             item = self.obj_list.item(i)
             if item.data(Qt.UserRole) == obj_id:
                 floor = attrs.get("floor", 1)
-                item.setText(f"📍 {new_id}  (эт. {floor})")
+                icon = "📍" if geom_type == "Point" else \
+                       "〰" if geom_type == "Line" else "⬡"
+                item.setText(f"{icon} {new_id}  (эт. {floor})")
                 item.setData(Qt.UserRole, new_id)
                 break
 
@@ -540,6 +620,45 @@ class MainWindow(QMainWindow):
         pt = transform.transform(point)
         self.coord_label.setText(
             f"Lon: {pt.x():.5f}  Lat: {pt.y():.5f}")
+        
+
+    def _on_line_created(self, points: list):
+        self._line_counter += 1
+        obj_id = f"L-{self._line_counter:03d}"
+        add_line_to_layer(
+            self.line_layer, points,
+            obj_id=obj_id, floor=self._current_floor)
+        self._objects.append({
+            "id": obj_id, "floor": self._current_floor,
+            "geom_type": "Line"
+        })
+        item = QListWidgetItem(
+            f"〰 {obj_id}  (эт. {self._current_floor})")
+        item.setData(Qt.UserRole, obj_id)
+        self.obj_list.addItem(item)
+        count = len(self._objects)
+        self.obj_count_label.setText(f"Объектов: {count}")
+        self.panel_count.setText(f"  {count} объектов")
+        self.status.showMessage(f"Создана линия {obj_id}", 3000)
+
+    def _on_polygon_created(self, points: list):
+        self._poly_counter += 1
+        obj_id = f"O-{self._poly_counter:03d}"
+        add_polygon_to_layer(
+            self.polygon_layer, points,
+            obj_id=obj_id, floor=self._current_floor)
+        self._objects.append({
+            "id": obj_id, "floor": self._current_floor,
+            "geom_type": "Polygon"
+        })
+        item = QListWidgetItem(
+            f"⬡ {obj_id}  (эт. {self._current_floor})")
+        item.setData(Qt.UserRole, obj_id)
+        self.obj_list.addItem(item)
+        count = len(self._objects)
+        self.obj_count_label.setText(f"Объектов: {count}")
+        self.panel_count.setText(f"  {count} объектов")
+        self.status.showMessage(f"Создан полигон {obj_id}", 3000)
 
 
 def main():
