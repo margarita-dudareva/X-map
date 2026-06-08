@@ -1,0 +1,8 @@
+{
+"type": "FeatureCollection",
+"name": "lines",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{"type":"Feature","properties":{"id":"L-001","floor":1,"name":"","type":"","width":0.0,"color":"","stroke_width":1.5},"geometry":{"type":"LineString","coordinates":[[37.366209178636645,55.784389361178746],[37.358577859475439,55.710757196197129]]}}
+]
+}

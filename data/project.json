@@ -6,7 +6,19 @@
       "name": "points",
       "floor": 1,
       "file": "floor_1/points.geojson",
-      "type": "Point"
+      "type": "points"
+    },
+    {
+      "name": "lines",
+      "floor": 1,
+      "file": "floor_1/lines.geojson",
+      "type": "lines"
+    },
+    {
+      "name": "polygons",
+      "floor": 1,
+      "file": "floor_1/polygons.geojson",
+      "type": "polygons"
     }
   ]
 }

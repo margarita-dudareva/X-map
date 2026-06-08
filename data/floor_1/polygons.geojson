@@ -1,0 +1,8 @@
+{
+"type": "FeatureCollection",
+"name": "polygons",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{"type":"Feature","properties":{"id":"O-001","floor":1,"name":"","type":"","area":0.0,"color":"","stroke_width":1.5},"geometry":{"type":"Polygon","coordinates":[[[37.609321203343747,55.829114305152288],[37.580976303602114,55.757713757593145],[37.667101191278626,55.738999284971158],[37.716704765826485,55.800018297951141],[37.609321203343747,55.829114305152288]]]}}
+]
+}

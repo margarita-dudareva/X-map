@@ -330,26 +330,24 @@ class MainWindow(QMainWindow):
                 f"Не найден project.json в {project_dir}", 4000)
             return
 
-        # Очищаем текущие объекты
         self._clear_objects()
         self._current_project_dir = project_dir
 
-        # Загружаем слои из манифеста
         for layer_info in manifest.get("layers", []):
-            filepath = os.path.join(
-                project_dir, layer_info["file"])
+            filepath = os.path.join(project_dir, layer_info["file"])
             data = load_geojson_file(filepath)
-            if data:
-                self._load_features_from_geojson(
-                    data, layer_info.get("floor", 1))
+            if not data:
+                continue
+            layer_type = layer_info.get("type", "points")
+            floor = layer_info.get("floor", 1)
+            self._load_features_from_geojson(data, floor, layer_type)
 
         save_recent_project(project_dir)
         self._update_recent_menu()
 
         name = manifest.get("name", os.path.basename(project_dir))
         self.setWindowTitle(f"Indoor Mapping Tool — {name}")
-        self.status.showMessage(
-            f"Проект загружен: {name}", 4000)
+        self.status.showMessage(f"Проект загружен: {name}", 4000)
 
     def _load_features_from_geojson(self, data: dict, floor: int):
         """Добавляет объекты из GeoJSON данных в слой."""
@@ -373,30 +371,109 @@ class MainWindow(QMainWindow):
 
             # Восстанавливаем атрибуты
             self.point_layer.startEditing()
-            for f in self.point_layer.getFeatures():
-                if f["id"] == obj_id:
-                    for field in ["name", "type", "color"]:
-                        idx = self.point_layer.fields().indexOf(field)
-                        if idx >= 0:
-                            self.point_layer.changeAttributeValue(
-                                f.id(), idx, props.get(field, ""))
-                    break
-            self.point_layer.commitChanges()
+            
+    def _load_features_from_geojson(self, data: dict,
+                                     floor: int, layer_type: str = "points"):
+        """Добавляет объекты из GeoJSON в нужный слой."""
+        crs_4326 = QgsCoordinateReferenceSystem("EPSG:4326")
+        crs_3857 = QgsCoordinateReferenceSystem("EPSG:3857")
+        transform = QgsCoordinateTransform(
+            crs_4326, crs_3857, QgsProject.instance())
 
-            self._point_counter += 1
-            self._objects.append({
-                "id": obj_id, "x": pt.x(), "y": pt.y(),
-                "floor": floor
-            })
+        for feature in data.get("features", []):
+            props = feature.get("properties", {})
+            geom = feature.get("geometry", {})
+            geom_type = geom.get("type", "")
+            coords = geom.get("coordinates", [])
+            if not coords:
+                continue
 
-            item = QListWidgetItem(f"📍 {obj_id}  (эт. {floor})")
+            obj_id = props.get("id", "")
+
+            if geom_type == "Point":
+                pt = transform.transform(
+                    QgsPointXY(coords[0], coords[1]))
+                add_point_to_layer(
+                    self.point_layer, pt.x(), pt.y(),
+                    obj_id=obj_id, floor=floor)
+                self._restore_attrs(
+                    self.point_layer, obj_id, props,
+                    ["name", "type", "color"])
+                self._point_counter += 1
+                self._objects.append({
+                    "id": obj_id, "x": pt.x(), "y": pt.y(),
+                    "floor": floor, "geom_type": "Point"
+                })
+                item = QListWidgetItem(
+                    f"📍 {obj_id}  (эт. {floor})")
+
+            elif geom_type == "LineString":
+                points = [
+                    transform.transform(QgsPointXY(c[0], c[1]))
+                    for c in coords
+                ]
+                add_line_to_layer(
+                    self.line_layer, points,
+                    obj_id=obj_id, floor=floor)
+                self._restore_attrs(
+                    self.line_layer, obj_id, props,
+                    ["name", "type", "width", "color", "stroke_width"])
+                self._line_counter += 1
+                self._objects.append({
+                    "id": obj_id, "floor": floor,
+                    "geom_type": "Line"
+                })
+                item = QListWidgetItem(
+                    f"〰 {obj_id}  (эт. {floor})")
+
+            elif geom_type == "Polygon":
+                rings = coords[0]
+                points = [
+                    transform.transform(QgsPointXY(c[0], c[1]))
+                    for c in rings
+                ]
+                add_polygon_to_layer(
+                    self.polygon_layer, points,
+                    obj_id=obj_id, floor=floor)
+                self._restore_attrs(
+                    self.polygon_layer, obj_id, props,
+                    ["name", "type", "area", "color", "stroke_width"])
+                self._poly_counter += 1
+                self._objects.append({
+                    "id": obj_id, "floor": floor,
+                    "geom_type": "Polygon"
+                })
+                item = QListWidgetItem(
+                    f"⬡ {obj_id}  (эт. {floor})")
+            else:
+                continue
+
             item.setData(Qt.UserRole, obj_id)
             self.obj_list.addItem(item)
 
         count = len(self._objects)
         self.obj_count_label.setText(f"Объектов: {count}")
         self.panel_count.setText(f"  {count} объектов")
+
+        # Обновляем стили после загрузки
+        from layers import apply_color_to_feature
+        apply_color_to_feature(self.line_layer, "", 1.5)
+        apply_color_to_feature(self.polygon_layer, "", 1.5)
         self.point_layer.triggerRepaint()
+
+    def _restore_attrs(self, layer, obj_id: str,
+                        props: dict, fields: list):
+        """Восстанавливает атрибуты объекта из словаря props."""
+        layer.startEditing()
+        for feature in layer.getFeatures():
+            if feature["id"] == obj_id:
+                for field in fields:
+                    idx = layer.fields().indexOf(field)
+                    if idx >= 0 and field in props:
+                        layer.changeAttributeValue(
+                            feature.id(), idx, props[field])
+                break
+        layer.commitChanges()
 
     def _clear_objects(self):
         """Очищает все объекты."""
@@ -451,25 +528,38 @@ class MainWindow(QMainWindow):
                 self.status.showMessage("Ошибка загрузки файла", 3000)
 
     def _save_project(self):
-        """Сохраняет проект."""
+        """Сохраняет все слои проекта."""
         project_dir = self._current_project_dir or get_project_dir()
         os.makedirs(project_dir, exist_ok=True)
 
-        path = save_layer_to_geojson(
-            self.point_layer,
-            floor=self._current_floor,
-            layer_name="points")
+        layers_info = []
+        saved_ok = True
 
-        if path:
-            save_manifest("Мой проект", [{
-                "name": "points",
-                "floor": self._current_floor,
-                "file": f"floor_{self._current_floor}/points.geojson",
-                "type": "Point"
-            }])
+        # Сохраняем все три слоя
+        for layer, layer_name in [
+            (self.point_layer,   "points"),
+            (self.line_layer,    "lines"),
+            (self.polygon_layer, "polygons"),
+        ]:
+            path = save_layer_to_geojson(
+                layer, floor=self._current_floor,
+                layer_name=layer_name)
+            if path:
+                layers_info.append({
+                    "name": layer_name,
+                    "floor": self._current_floor,
+                    "file": f"floor_{self._current_floor}/{layer_name}.geojson",
+                    "type": layer_name
+                })
+            else:
+                saved_ok = False
+
+        if saved_ok:
+            save_manifest("Мой проект", layers_info)
             save_recent_project(project_dir)
             self._update_recent_menu()
-            self.status.showMessage(f"Сохранено → {path}", 5000)
+            self.status.showMessage(
+                f"Проект сохранён → {project_dir}", 5000)
         else:
             self.status.showMessage("Ошибка сохранения!", 3000)
 
