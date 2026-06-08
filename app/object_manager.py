@@ -155,13 +155,24 @@ class ObjectManager:
         obj = self.get_by_id(obj_id)
         if not obj:
             return
-        if "x" in obj and "y" in obj:
-            e = self.canvas.extent()
-            hw, hh = e.width() / 2, e.height() / 2
-            self.canvas.setExtent(QgsRectangle(
-                obj["x"] - hw, obj["y"] - hh,
-                obj["x"] + hw, obj["y"] + hh))
-            self.canvas.refresh()
+
+        layer = self.get_layer(obj.get("geom_type", "Point"))
+        if layer:
+            for feature in layer.getFeatures():
+                if feature["id"] == obj_id:
+                    geom = feature.geometry()
+                    if geom:
+                        # Центрируем на объекте сохраняя текущий зум
+                        centroid = geom.centroid().asPoint()
+                        e = self.canvas.extent()
+                        hw, hh = e.width() / 2, e.height() / 2
+                        from qgis.core import QgsRectangle
+                        self.canvas.setExtent(QgsRectangle(
+                            centroid.x() - hw, centroid.y() - hh,
+                            centroid.x() + hw, centroid.y() + hh))
+                        self.canvas.refresh()
+                    break
+
         self.show_attrs(obj_id, obj.get("geom_type", "Point"))
         self.status.showMessage(f"Выбран: {obj_id}", 3000)
 
@@ -210,18 +221,29 @@ class ObjectManager:
         self.canvas.clearCache()
         self.canvas.refresh()
 
-        new_id = attrs.get("id", obj_id)
-        floor  = attrs.get("floor", self.current_floor)
+        new_id    = attrs.get("id", obj_id)
+        new_floor = attrs.get("floor", self.current_floor)
+        try:
+            new_floor = int(float(new_floor)) if new_floor else self.current_floor
+        except (ValueError, TypeError):
+            new_floor = self.current_floor
+
+        # Обновляем запись в _objects
         for o in self._objects:
             if o["id"] == obj_id:
                 o.update(attrs)
-                o["id"] = new_id
+                o["id"]    = new_id
+                o["floor"] = new_floor
                 break
 
-        self.left_panel.update_item(obj_id, new_id, geom_type, floor)
+        # Всегда пересоздаём позицию в панели
+        self.left_panel.remove_item(obj_id)
+        self.left_panel.add_item(new_id, geom_type, new_floor)
+
         self.attrs_panel.header.setText(f"  Атрибуты  —  {new_id}")
         self.attrs_panel._obj_id = new_id
         self.status.showMessage(f"Сохранено: {new_id}", 3000)
+        
 
     # ─── ЗАГРУЗКА ─────────────────────────────────────────────────────────────
 
@@ -248,12 +270,16 @@ class ObjectManager:
                     obj_id=obj_id, floor=floor)
                 self._restore_attrs(
                     self.point_layer, obj_id, props,
-                    ["name", "type", "color"])
+                    ["name", "type", "color", "floor"])
+                # Берём floor из файла, не из параметра функции
+                actual_floor = props.get("floor", floor)
+                if isinstance(actual_floor, float):
+                    actual_floor = int(actual_floor)
                 self._point_counter += 1
                 self._objects.append({
                     "id": obj_id, "x": pt.x(), "y": pt.y(),
-                    "floor": floor, "geom_type": "Point"})
-                self.left_panel.add_item(obj_id, "Point", floor)
+                    "floor": actual_floor, "geom_type": "Point"})
+                self.left_panel.add_item(obj_id, "Point", actual_floor)
 
             elif gtype == "LineString":
                 pts = [transform.transform(QgsPointXY(c[0], c[1]))
@@ -262,11 +288,15 @@ class ObjectManager:
                     self.line_layer, pts, obj_id=obj_id, floor=floor)
                 self._restore_attrs(
                     self.line_layer, obj_id, props,
-                    ["name", "type", "width", "color", "stroke_width"])
+                    ["name", "type", "width", "color", "stroke_width", "floor"])
+                actual_floor = props.get("floor", floor)
+                if isinstance(actual_floor, float):
+                    actual_floor = int(actual_floor)
                 self._line_counter += 1
                 self._objects.append({
-                    "id": obj_id, "floor": floor, "geom_type": "Line"})
-                self.left_panel.add_item(obj_id, "Line", floor)
+                    "id": obj_id, "floor": actual_floor,
+                    "geom_type": "Line"})
+                self.left_panel.add_item(obj_id, "Line", actual_floor)
 
             elif gtype == "Polygon":
                 pts = [transform.transform(QgsPointXY(c[0], c[1]))
@@ -275,11 +305,15 @@ class ObjectManager:
                     self.polygon_layer, pts, obj_id=obj_id, floor=floor)
                 self._restore_attrs(
                     self.polygon_layer, obj_id, props,
-                    ["name", "type", "area", "color", "stroke_width"])
+                    ["name", "type", "area", "color", "stroke_width", "floor"])
+                actual_floor = props.get("floor", floor)
+                if isinstance(actual_floor, float):
+                    actual_floor = int(actual_floor)
                 self._poly_counter += 1
                 self._objects.append({
-                    "id": obj_id, "floor": floor, "geom_type": "Polygon"})
-                self.left_panel.add_item(obj_id, "Polygon", floor)
+                    "id": obj_id, "floor": actual_floor,
+                    "geom_type": "Polygon"})
+                self.left_panel.add_item(obj_id, "Polygon", actual_floor)
 
         apply_color_to_feature(self.line_layer, "", 1.5)
         apply_color_to_feature(self.polygon_layer, "", 1.5)
@@ -315,3 +349,24 @@ class ObjectManager:
             layer.triggerRepaint()
 
         self.attrs_panel._show_placeholder()
+
+    def set_floor_visibility(self, floor: int, visible: bool):
+        """Показывает или скрывает объекты определённого этажа."""
+        # Храним скрытые этажи
+        if not hasattr(self, '_hidden_floors'):
+            self._hidden_floors = set()
+
+        if not visible:
+            self._hidden_floors.add(floor)
+        else:
+            self._hidden_floors.discard(floor)
+
+        # Пересобираем фильтр из всех скрытых этажей
+        for layer in [self.point_layer, self.line_layer, self.polygon_layer]:
+            if not self._hidden_floors:
+                layer.setSubsetString("")
+            else:
+                conditions = " AND ".join(
+                    f'"floor" != {f}' for f in self._hidden_floors)
+                layer.setSubsetString(conditions)
+            layer.triggerRepaint()

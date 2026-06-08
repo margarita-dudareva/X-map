@@ -21,35 +21,60 @@ class PointTool(QgsMapTool):
 
 
 class SelectTool(QgsMapTool):
-    """Инструмент выбора объекта двойным кликом."""
-    object_selected = pyqtSignal(str, dict)
+    """Инструмент выбора объекта кликом по карте."""
+    object_selected = pyqtSignal(str, str, dict)  # obj_id, geom_type, attrs
 
-    def __init__(self, canvas, point_layer_getter):
+    def __init__(self, canvas, layers_getter):
         super().__init__(canvas)
         self.canvas = canvas
-        self.get_layer = point_layer_getter
+        self.get_layers = layers_getter
 
-    def canvasDoubleClickEvent(self, event):
-        point = self.toMapCoordinates(event.pos())
-        layer = self.get_layer()
-        if not layer:
+    def canvasReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton:
             return
-
+        point = self.toMapCoordinates(event.pos())
         radius = self.canvas.mapUnitsPerPixel() * 15
         search_rect = QgsRectangle(
             point.x() - radius, point.y() - radius,
             point.x() + radius, point.y() + radius)
 
-        for feature in layer.getFeatures():
-            geom = feature.geometry()
-            if geom and search_rect.contains(geom.asPoint()):
-                attrs = {
-                    field.name(): feature[field.name()]
-                    for field in layer.fields()
-                }
-                self.object_selected.emit(feature["id"], attrs)
-                return
+        layers = self.get_layers()
+        type_map = {
+            "point":   "Point",
+            "line":    "Line",
+            "polygon": "Polygon"
+        }
 
+        for layer_name, layer in layers.items():
+            for feature in layer.getFeatures():
+                geom = feature.geometry()
+                if not geom:
+                    continue
+                # Для точек — проверяем попадание в радиус
+                if geom.type() == 0:
+                    if search_rect.contains(geom.asPoint()):
+                        attrs = {
+                            f.name(): feature[f.name()]
+                            for f in layer.fields()
+                        }
+                        self.object_selected.emit(
+                            feature["id"],
+                            type_map[layer_name],
+                            attrs)
+                        return
+                # Для линий и полигонов — проверяем пересечение
+                else:
+                    if geom.intersects(
+                            QgsGeometry.fromRect(search_rect)):
+                        attrs = {
+                            f.name(): feature[f.name()]
+                            for f in layer.fields()
+                        }
+                        self.object_selected.emit(
+                            feature["id"],
+                            type_map[layer_name],
+                            attrs)
+                        return
 
 class LineTool(QgsMapTool):
     """Инструмент создания линий с предпросмотром."""

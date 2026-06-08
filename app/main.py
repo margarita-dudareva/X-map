@@ -92,10 +92,18 @@ class MainWindow(QMainWindow):
         )
         self.left_panel.item_clicked.connect(self.obj_mgr.select)
         self.attrs_panel.attrs_saved.connect(self.obj_mgr.save_attrs)
+        self.left_panel.floor_visibility.connect(self.obj_mgr.set_floor_visibility)
 
         # ── Инструменты ───────────────────────────────────────────────────────
         tool_point   = PointTool(self.canvas)
-        tool_select  = SelectTool(self.canvas, lambda: self.point_layer)
+        tool_select = SelectTool(
+            self.canvas,
+            lambda: {
+                "point":   self.point_layer,
+                "line":    self.line_layer,
+                "polygon": self.polygon_layer
+            }
+        )
         tool_line    = LineTool(self.canvas)
         tool_polygon = PolygonTool(self.canvas)
         tool_delete  = DeleteTool(
@@ -120,9 +128,10 @@ class MainWindow(QMainWindow):
         tool_polygon.polygon_created.connect(self.obj_mgr.create_polygon)
         tool_delete.object_deleted.connect(self.obj_mgr.delete)
         tool_select.object_selected.connect(
-            lambda obj_id, attrs: (
-                self.attrs_panel.load_object(obj_id, "Point", attrs),
-                self.left_panel.select_item(obj_id)
+            lambda obj_id, geom_type, attrs: (
+                self.attrs_panel.load_object(obj_id, geom_type, attrs),
+                self.left_panel.select_item(obj_id),
+                self.status.showMessage(f"Выбран: {obj_id}", 3000)
             ))
 
         tool_map = {
