@@ -3,7 +3,7 @@
 import os
 
 from qgis.PyQt.QtWidgets import (
-    QAction, QMenu, QFileDialog, QMessageBox
+    QAction, QMenu, QFileDialog, QMessageBox, QInputDialog
 )
 
 from storage import (
@@ -83,6 +83,45 @@ class ProjectManager:
                     f"Загружен: {os.path.basename(filepath)}", 4000)
             else:
                 self.status.showMessage("Ошибка загрузки файла", 3000)
+
+    def import_plan_dialog(self):
+        """Импорт плана этажа: распознавание + привязка через components/."""
+        image, _ = QFileDialog.getOpenFileName(
+            self.mw, "Изображение плана этажа",
+            os.path.expanduser("~"),
+            "Изображения (*.png *.jpg *.jpeg);;Все файлы (*)")
+        if not image:
+            return
+
+        georef_file, _ = QFileDialog.getOpenFileName(
+            self.mw,
+            "Файл привязки JSON: {src_points: [[px,py]x3], "
+            "dst_points: [[x,y] EPSG:3857]}",
+            os.path.dirname(image),
+            "JSON (*.json);;Все файлы (*)")
+        if not georef_file:
+            return
+
+        floor, ok = QInputDialog.getInt(
+            self.mw, "Импорт плана", "Этаж:", 1, -10, 200)
+        if not ok:
+            return
+
+        try:
+            import json as _json
+            with open(georef_file, "r", encoding="utf-8") as f:
+                pairs = _json.load(f)
+            from components_bridge import import_plan
+            geojson = import_plan(
+                image, pairs["src_points"], pairs["dst_points"], floor)
+        except Exception as e:
+            QMessageBox.critical(
+                self.mw, "Импорт плана", f"Ошибка: {e}")
+            return
+
+        self.obj_mgr.load_from_geojson(geojson, floor)
+        self.status.showMessage(
+            f"Импортировано объектов: {len(geojson['features'])}", 5000)
 
     def auto_load_last(self):
         """Загружает последний открытый проект при старте."""

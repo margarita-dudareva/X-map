@@ -233,6 +233,8 @@ class MainWindow(QMainWindow):
             ("Новый проект",            "Ctrl+N", self.proj_mgr.new_project),
             ("Открыть папку проекта...","Ctrl+O", self.proj_mgr.open_dialog),
             ("Открыть GeoJSON файл...", None,     self.proj_mgr.open_geojson_dialog),
+            ("Импорт плана (распознавание)...", None,
+                                                  self.proj_mgr.import_plan_dialog),
             (None, None, None),
             ("Сохранить",               "Ctrl+S", self.proj_mgr.save),
             (None, None, None),
