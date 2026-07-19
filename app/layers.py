@@ -119,6 +119,10 @@ def _apply_labels(layer):
     settings = QgsPalLayerSettings()
     settings.fieldName = "id"
     settings.enabled = True
+    # Для линий размещение по умолчанию (AroundPoint) не даёт подписей —
+    # нужно размещение вдоль линии
+    if layer.geometryType() == QgsWkbTypes.LineGeometry:
+        settings.placement = QgsPalLayerSettings.Line
     text_format = QgsTextFormat()
     text_format.setFont(QFont("Arial", 8))
     text_format.setSize(8)

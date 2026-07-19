@@ -15,7 +15,7 @@ class PointTool(QgsMapTool):
         self.canvas = canvas
 
     def canvasReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             point = self.toMapCoordinates(event.pos())
             self.point_created.emit(point.x(), point.y())
 
@@ -30,7 +30,7 @@ class SelectTool(QgsMapTool):
         self.get_layers = layers_getter
 
     def canvasReleaseEvent(self, event):
-        if event.button() != Qt.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             return
         point = self.toMapCoordinates(event.pos())
         radius = self.canvas.mapUnitsPerPixel() * 15
@@ -96,7 +96,7 @@ class LineTool(QgsMapTool):
             canvas, QgsWkbTypes.LineGeometry)
         self._rubber_preview.setColor(QColor("#185FA5"))
         self._rubber_preview.setWidth(1)
-        self._rubber_preview.setLineStyle(Qt.DashLine)
+        self._rubber_preview.setLineStyle(Qt.PenStyle.DashLine)
 
     def canvasMoveEvent(self, event):
         if not self._points:
@@ -109,10 +109,10 @@ class LineTool(QgsMapTool):
     def canvasReleaseEvent(self, event):
         # Получаем точку с учётом прилипания
         point = self._snap_point(event)
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self._points.append(point)
             self._rubber.addPoint(point)
-        elif event.button() == Qt.RightButton:
+        elif event.button() == Qt.MouseButton.RightButton:
             if len(self._points) >= 2:
                 self.line_created.emit(list(self._points))
             self._reset()
@@ -130,9 +130,9 @@ class LineTool(QgsMapTool):
         self._reset()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
+        if event.key() == Qt.Key.Key_Escape:
             self._reset()
-        elif event.key() == Qt.Key_Return:
+        elif event.key() == Qt.Key.Key_Return:
             if len(self._points) >= 2:
                 self.line_created.emit(list(self._points))
             self._reset()
@@ -168,14 +168,14 @@ class PolygonTool(QgsMapTool):
             canvas, QgsWkbTypes.LineGeometry)
         self._rubber_preview.setColor(QColor("#185FA5"))
         self._rubber_preview.setWidth(1)
-        self._rubber_preview.setLineStyle(Qt.DashLine)
+        self._rubber_preview.setLineStyle(Qt.PenStyle.DashLine)
 
         # Замыкающая линия — от курсора до первой точки
         self._rubber_close = QgsRubberBand(
             canvas, QgsWkbTypes.LineGeometry)
         self._rubber_close.setColor(QColor("#185FA5"))
         self._rubber_close.setWidth(1)
-        self._rubber_close.setLineStyle(Qt.DotLine)
+        self._rubber_close.setLineStyle(Qt.PenStyle.DotLine)
 
     def canvasMoveEvent(self, event):
         if not self._points:
@@ -191,10 +191,10 @@ class PolygonTool(QgsMapTool):
 
     def canvasReleaseEvent(self, event):
         point = self._snap_point(event)
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self._points.append(point)
             self._rubber.addPoint(point)
-        elif event.button() == Qt.RightButton:
+        elif event.button() == Qt.MouseButton.RightButton:
             if len(self._points) >= 3:
                 self.polygon_created.emit(list(self._points))
             self._reset()
@@ -211,9 +211,9 @@ class PolygonTool(QgsMapTool):
         self._reset()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
+        if event.key() == Qt.Key.Key_Escape:
             self._reset()
-        elif event.key() == Qt.Key_Return:
+        elif event.key() == Qt.Key.Key_Return:
             if len(self._points) >= 3:
                 self.polygon_created.emit(list(self._points))
             self._reset()
@@ -239,7 +239,7 @@ class DeleteTool(QgsMapTool):
         self.get_layers = layers_getter
 
     def canvasReleaseEvent(self, event):
-        if event.button() != Qt.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             return
         point = self.toMapCoordinates(event.pos())
         radius = self.canvas.mapUnitsPerPixel() * 15
@@ -295,10 +295,10 @@ class EditGeomTool(QgsMapTool):
         self._preview = QgsRubberBand(canvas, QgsWkbTypes.LineGeometry)
         self._preview.setColor(QColor("#E24B4A"))
         self._preview.setWidth(2)
-        self._preview.setLineStyle(Qt.DashLine)
+        self._preview.setLineStyle(Qt.PenStyle.DashLine)
 
     def canvasPressEvent(self, event):
-        if event.button() != Qt.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             return
         point = self.toMapCoordinates(event.pos())
         radius = self.canvas.mapUnitsPerPixel() * 15
@@ -346,7 +346,7 @@ class EditGeomTool(QgsMapTool):
         self._preview.setToGeometry(geom_copy)
 
     def canvasReleaseEvent(self, event):
-        if not self._dragging or event.button() != Qt.LeftButton:
+        if not self._dragging or event.button() != Qt.MouseButton.LeftButton:
             return
         self._dragging = False
         self._rubber.reset(QgsWkbTypes.PointGeometry)

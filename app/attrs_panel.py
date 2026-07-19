@@ -19,7 +19,9 @@ class AttrsPanel(QWidget):
     def _build_ui(self):
         self.setMinimumWidth(200)
         self.setMaximumWidth(320)
-        self.setStyleSheet("background:#faf9f6;")
+        # color задаём явно: в тёмной теме macOS системный цвет текста
+        # белый и сливается со светлым фоном панели
+        self.setStyleSheet("background:#faf9f6; color:#333;")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -29,12 +31,12 @@ class AttrsPanel(QWidget):
         self.header.setFixedHeight(34)
         self.header.setStyleSheet(
             "background:#f0efeb; font-weight:bold; font-size:13px;"
-            "border-bottom:1px solid #ddd;")
+            "color:#333; border-bottom:1px solid #ddd;")
         layout.addWidget(self.header)
 
         self.type_badge = QLabel("")
         self.type_badge.setFixedHeight(24)
-        self.type_badge.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.type_badge.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.type_badge.setStyleSheet(
             "background:#E6F1FB; color:#185FA5; font-size:11px;"
             "padding-right:8px; border-bottom:1px solid #ddd;")
@@ -42,7 +44,7 @@ class AttrsPanel(QWidget):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setStyleSheet("background:#faf9f6;")
 
         self.fields_widget = QWidget()
@@ -73,7 +75,7 @@ class AttrsPanel(QWidget):
     def _show_placeholder(self):
         self._clear_fields()
         lbl = QLabel("Выберите объект\nна карте или в списке")
-        lbl.setAlignment(Qt.AlignCenter)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setStyleSheet("color:#aaa; font-size:12px; padding:20px;")
         self.fields_layout.insertWidget(0, lbl)
         self.btn_save.setEnabled(False)

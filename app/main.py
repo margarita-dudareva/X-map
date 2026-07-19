@@ -1,9 +1,49 @@
+import glob
+import os
 import sys
 
 from qgis.core import QgsApplication, QgsProject
 
-QgsApplication.setPrefixPath(r"C:\OSGeo4W\apps\qgis-ltr", True)
-qgs = QgsApplication([], False)
+
+def _setup_qgis():
+    """Настраивает пути QGIS для текущей платформы.
+    Prefix можно переопределить переменной окружения QGIS_PREFIX_PATH."""
+    env_prefix = os.environ.get("QGIS_PREFIX_PATH")
+    if env_prefix:
+        QgsApplication.setPrefixPath(env_prefix, True)
+    elif sys.platform == "win32":
+        QgsApplication.setPrefixPath(r"C:\OSGeo4W\apps\qgis-ltr", True)
+    elif sys.platform == "darwin":
+        apps = sorted(glob.glob("/Applications/QGIS*.app"))
+        if not apps:
+            sys.exit("QGIS не найден в /Applications. "
+                     "Установите: brew install --cask qgis")
+        app = apps[0]
+        QgsApplication.setPrefixPath(app + "/Contents/MacOS", True)
+
+        # Провайдеры данных (ogr, wms и т.д.) лежат в PlugIns/qgis
+        plugins = app + "/Contents/PlugIns/qgis"
+        if os.path.isdir(plugins):
+            QgsApplication.setPluginPath(plugins)
+
+        # proj.db и данные GDAL: раскладка отличается в QGIS 3.x и 4.x
+        for proj in (app + "/Contents/Resources/qgis/proj",
+                     app + "/Contents/Resources/proj"):
+            if os.path.isdir(proj):
+                os.environ.setdefault("PROJ_LIB", proj)
+                os.environ.setdefault("PROJ_DATA", proj)
+                break
+        for gdal in (app + "/Contents/Resources/qgis/gdal",
+                     app + "/Contents/Resources/gdal"):
+            if os.path.isdir(gdal):
+                os.environ.setdefault("GDAL_DATA", gdal)
+                break
+    else:
+        QgsApplication.setPrefixPath("/usr", True)  # linux
+
+
+_setup_qgis()
+qgs = QgsApplication([], True)  # True — GUI-режим, экземпляр один на всё приложение
 qgs.initQgis()
 
 from qgis.PyQt.QtWidgets import (
@@ -42,14 +82,14 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(splitter)
 
         self.left_panel  = LeftPanel()
         self.canvas      = QgsMapCanvas()
         self.attrs_panel = AttrsPanel()
 
-        self.canvas.setCanvasColor(Qt.white)
+        self.canvas.setCanvasColor(Qt.GlobalColor.white)
         self.canvas.enableAntiAliasing(True)
 
         splitter.addWidget(self.left_panel)
@@ -210,10 +250,13 @@ class MainWindow(QMainWindow):
 
 
 def main():
-    app = QApplication(sys.argv)
+    # qgs (QgsApplication) уже создан на уровне модуля — второй
+    # QApplication приводит к падению при выходе
     window = MainWindow()
     window.show()
-    sys.exit(app.exec_())
+    exit_code = qgs.exec()
+    qgs.exitQgis()
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":

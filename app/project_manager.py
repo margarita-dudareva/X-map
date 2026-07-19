@@ -53,8 +53,8 @@ class ProjectManager:
         reply = QMessageBox.question(
             self.mw, "Новый проект",
             "Создать новый проект? Несохранённые изменения будут потеряны.",
-            QMessageBox.Yes | QMessageBox.No)
-        if reply == QMessageBox.Yes:
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if reply == QMessageBox.StandardButton.Yes:
             self.obj_mgr.clear()
             self._project_dir = None
             self.mw.setWindowTitle("Indoor Mapping Tool — Новый проект")

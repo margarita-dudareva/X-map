@@ -62,7 +62,8 @@ class FloorGroup(QWidget):
         # Список объектов этажа
         self.obj_list = QListWidget()
         self.obj_list.setStyleSheet("""
-            QListWidget { border:none; font-size:12px; }
+            QListWidget { border:none; font-size:12px;
+                background:#faf9f6; color:#333; }
             QListWidget::item {
                 padding:4px 8px 4px 20px;
                 border-bottom:1px solid #eee; }
@@ -71,19 +72,19 @@ class FloorGroup(QWidget):
             QListWidget::item:hover { background:#f0efeb; }
         """)
         self.obj_list.itemClicked.connect(
-            lambda item: self.item_clicked.emit(item.data(Qt.UserRole)))
+            lambda item: self.item_clicked.emit(item.data(Qt.ItemDataRole.UserRole)))
         layout.addWidget(self.obj_list)
 
     def add_item(self, obj_id: str, geom_type: str):
         icon = {"Point": "📍", "Line": "〰", "Polygon": "⬡"}.get(
             geom_type, "•")
         item = QListWidgetItem(f"{icon} {obj_id}")
-        item.setData(Qt.UserRole, obj_id)
+        item.setData(Qt.ItemDataRole.UserRole, obj_id)
         self.obj_list.addItem(item)
 
     def remove_item(self, obj_id: str):
         for i in range(self.obj_list.count()):
-            if self.obj_list.item(i).data(Qt.UserRole) == obj_id:
+            if self.obj_list.item(i).data(Qt.ItemDataRole.UserRole) == obj_id:
                 self.obj_list.takeItem(i)
                 return
 
@@ -92,15 +93,15 @@ class FloorGroup(QWidget):
             geom_type, "•")
         for i in range(self.obj_list.count()):
             item = self.obj_list.item(i)
-            if item.data(Qt.UserRole) == obj_id:
+            if item.data(Qt.ItemDataRole.UserRole) == obj_id:
                 item.setText(f"{icon} {new_id}")
-                item.setData(Qt.UserRole, new_id)
+                item.setData(Qt.ItemDataRole.UserRole, new_id)
                 return
 
     def select_item(self, obj_id: str):
         for i in range(self.obj_list.count()):
             item = self.obj_list.item(i)
-            if item.data(Qt.UserRole) == obj_id:
+            if item.data(Qt.ItemDataRole.UserRole) == obj_id:
                 self.obj_list.setCurrentItem(item)
                 return
 
@@ -128,10 +129,12 @@ class LeftPanel(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFrameShape(QFrame.StyledPanel)
+        self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setMinimumWidth(200)
         self.setMaximumWidth(300)
-        self.setStyleSheet("background:#faf9f6;")
+        # color задаём явно: в тёмной теме macOS системный цвет текста
+        # белый и сливается со светлым фоном панели
+        self.setStyleSheet("background:#faf9f6; color:#333;")
         self._groups = {}  # floor -> FloorGroup
         self._build_ui()
 
@@ -149,14 +152,14 @@ class LeftPanel(QFrame):
         h_layout.setContentsMargins(8, 0, 8, 0)
 
         title = QLabel("Объекты")
-        title.setStyleSheet("font-weight:bold; font-size:13px;")
+        title.setStyleSheet("font-weight:bold; font-size:13px; color:#333;")
 
         # Кнопки показать/скрыть все
         self.btn_show_all = QPushButton("Все 👁")
         self.btn_show_all.setFixedHeight(22)
         self.btn_show_all.setStyleSheet(
             "QPushButton { border:1px solid #ccc; border-radius:3px;"
-            "background:#fff; font-size:11px; padding:0 6px; }"
+            "background:#fff; color:#333; font-size:11px; padding:0 6px; }"
             "QPushButton:hover { background:#e8e7e3; }")
         self.btn_show_all.clicked.connect(self._show_all)
 
@@ -168,7 +171,7 @@ class LeftPanel(QFrame):
         # Скролл с группами
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setStyleSheet("background:#faf9f6;")
 
         self.groups_widget = QWidget()
