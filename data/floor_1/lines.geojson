@@ -3,7 +3,7 @@
 "name": "lines",
 "crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
 "features": [
-{ "type": "Feature", "properties": { "id": "L-001", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.366209178636637, 55.784389361178725 ], [ 37.358577859475439, 55.710757196197115 ] ] } },
+{ "type": "Feature", "properties": { "id": "L-001", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.366209178636637, 55.784389361178725 ], [ 37.358577859475439, 55.7107571961971 ] ] } },
 { "type": "Feature", "properties": { "id": "L-002", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.447973312506747, 55.840440548881247 ], [ 37.415812753184504, 55.770593914348702 ] ] } },
 { "type": "Feature", "properties": { "id": "L-003", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.508135482009301, 55.757266919758393 ], [ 37.505050608094052, 55.752892310221135 ] ] } },
 { "type": "Feature", "properties": { "id": "L-004", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.506600700158913, 55.755090531902461 ], [ 37.503326969691337, 55.756357399951902 ] ] } },

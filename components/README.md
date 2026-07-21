@@ -11,9 +11,38 @@ subprocess (мост: `app/components_bridge.py`).
 | `georef_tool/` | 13.2 — аффинная привязка пиксели → EPSG:3857 |
 | `floor_linker/` | 13.3 — межэтажное связывание лифтов/лестниц |
 
-## Окружение
+## Запуск приложения
 
-Компонентам нужны numpy/opencv/scipy, которых нет в питоне QGIS:
+Приложение (`app/main.py` → `app/tk_app.py`) — чистый Python 3.12 на
+Tkinter, QGIS больше не нужен (раньше требовал Python, встроенный в QGIS —
+это осталось только историей в git). Нужен python3.12 с рабочим Tkinter
+(на macOS через Homebrew — стандартный `python@3.12` собран **без**
+Tkinter, нужен отдельно `python-tk@3.12`) плюс `opencv-python`/`numpy` для
+подложки OSM и оверлея-изображений.
+
+```bash
+brew install python-tk@3.12   # только macOS + Homebrew python; на
+                               # python.org-сборке и Windows Tkinter уже встроен
+python3.12 -m venv app/.venv
+app/.venv/bin/pip install opencv-python-headless numpy
+```
+
+### macOS / Windows
+
+```bash
+./run_macos.sh
+```
+```bat
+run_windows.bat
+```
+
+Оба скрипта сами находят `app/.venv`, если он создан, иначе берут
+`python3.12`/`python` из PATH.
+
+## Окружение компонентов
+
+Компонентам в этой папке отдельно нужны numpy/opencv/scipy — держим их в
+своём venv, чтобы не смешивать зависимости с `app/`:
 
 ```bash
 python3.12 -m venv components/.venv
@@ -27,8 +56,8 @@ components/.venv/bin/pip install numpy opencv-python-headless scipy
 
 Файл → «Импорт плана (распознавание)...»: изображение плана + JSON
 привязки `{"src_points": [[px,py]×3], "dst_points": [[x,y]×3 EPSG:3857]}`
-+ номер этажа → объекты появляются на карте через штатный
-`load_from_geojson`.
++ номер этажа → объекты появляются на карте через
+`ObjectManager.load_features` (`app/tk_object_manager.py`).
 
 ## Тесты
 
@@ -36,4 +65,13 @@ components/.venv/bin/pip install numpy opencv-python-headless scipy
 cd components && .venv/bin/python -m unittest discover -p "test_*.py" -v
 cd georef_tool && ../.venv/bin/python -m unittest test_georef
 cd ../floor_linker && ../.venv/bin/python -m unittest test_floor_linker
+```
+
+Тесты `app/` (модель данных, карта, инструменты, UI — весь Этап 0-4
+переезда с QGIS) частью работают на голом stdlib, частью требуют
+tkinter/opencv — там же, где создан `app/.venv`:
+
+```bash
+cd app && python3 -m unittest discover -p "test_*.py" -v         # чистый Python
+cd app && .venv/bin/python -m unittest discover -p "test_*.py" -v  # + tkinter/cv2
 ```

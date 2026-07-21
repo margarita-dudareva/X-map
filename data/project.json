@@ -3,16 +3,16 @@
   "version": "1.0",
   "layers": [
     {
-      "name": "points",
-      "floor": 1,
-      "file": "floor_1/points.geojson",
-      "type": "points"
-    },
-    {
       "name": "lines",
       "floor": 1,
       "file": "floor_1/lines.geojson",
       "type": "lines"
+    },
+    {
+      "name": "points",
+      "floor": 1,
+      "file": "floor_1/points.geojson",
+      "type": "points"
     },
     {
       "name": "polygons",
