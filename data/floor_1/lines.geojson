@@ -1,12 +1,166 @@
 {
-"type": "FeatureCollection",
-"name": "lines",
-"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
-"features": [
-{ "type": "Feature", "properties": { "id": "L-001", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.366209178636637, 55.784389361178725 ], [ 37.358577859475439, 55.7107571961971 ] ] } },
-{ "type": "Feature", "properties": { "id": "L-002", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.447973312506747, 55.840440548881247 ], [ 37.415812753184504, 55.770593914348702 ] ] } },
-{ "type": "Feature", "properties": { "id": "L-003", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.508135482009301, 55.757266919758393 ], [ 37.505050608094052, 55.752892310221135 ] ] } },
-{ "type": "Feature", "properties": { "id": "L-004", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.506600700158913, 55.755090531902461 ], [ 37.503326969691337, 55.756357399951902 ] ] } },
-{ "type": "Feature", "properties": { "id": "L-005", "floor": 1, "name": "", "type": "", "width": 0.0, "color": "", "stroke_width": 1.5 }, "geometry": { "type": "LineString", "coordinates": [ [ 37.506013088755616, 55.759627616297955 ], [ 37.508135482009301, 55.757266919758393 ] ] } }
-]
+  "type": "FeatureCollection",
+  "name": "lines",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "urn:ogc:def:crs:OGC:1.3:CRS84"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "L-001",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "width": 0.0,
+        "color": "",
+        "stroke_width": 1.5
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            37.36620917863664,
+            55.78438936117872
+          ],
+          [
+            37.35857785947544,
+            55.71075719619711
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "L-002",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "width": 0.0,
+        "color": "",
+        "stroke_width": 1.5
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            37.44797331250675,
+            55.84044054888125
+          ],
+          [
+            37.415812753184504,
+            55.7705939143487
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "L-003",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "width": 0.0,
+        "color": "",
+        "stroke_width": 1.5
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            37.5081354820093,
+            55.75726691975839
+          ],
+          [
+            37.50505060809405,
+            55.75289231022113
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "L-004",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "width": 0.0,
+        "color": "",
+        "stroke_width": 1.5
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            37.50660070015891,
+            55.75509053190245
+          ],
+          [
+            37.50332696969134,
+            55.756357399951916
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "L-005",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "width": 0.0,
+        "color": "",
+        "stroke_width": 1.5
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            37.506013088755616,
+            55.759627616297955
+          ],
+          [
+            37.5081354820093,
+            55.75726691975839
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "L-006",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "width": 0.0,
+        "color": "",
+        "stroke_width": 1.5
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            37.579102998760334,
+            55.756189569429246
+          ],
+          [
+            37.57912388615007,
+            55.7559449455996
+          ],
+          [
+            37.57922701763692,
+            55.755939803340475
+          ]
+        ]
+      }
+    }
+  ]
 }

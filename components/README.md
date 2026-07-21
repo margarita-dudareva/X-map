@@ -13,7 +13,7 @@ subprocess (мост: `app/components_bridge.py`).
 
 ## Запуск приложения
 
-Приложение (`app/main.py` → `app/tk_app.py`) — чистый Python 3.12 на
+Приложение (`app/main.py` → `app/ui/tk_app.py`) — чистый Python 3.12 на
 Tkinter, QGIS больше не нужен (раньше требовал Python, встроенный в QGIS —
 это осталось только историей в git). Нужен python3.12 с рабочим Tkinter
 (на macOS через Homebrew — стандартный `python@3.12` собран **без**
@@ -57,7 +57,7 @@ components/.venv/bin/pip install numpy opencv-python-headless scipy
 Файл → «Импорт плана (распознавание)...»: изображение плана + JSON
 привязки `{"src_points": [[px,py]×3], "dst_points": [[x,y]×3 EPSG:3857]}`
 + номер этажа → объекты появляются на карте через
-`ObjectManager.load_features` (`app/tk_object_manager.py`).
+`ObjectManager.load_features` (`app/ui/tk_object_manager.py`).
 
 ## Тесты
 
@@ -67,11 +67,12 @@ cd georef_tool && ../.venv/bin/python -m unittest test_georef
 cd ../floor_linker && ../.venv/bin/python -m unittest test_floor_linker
 ```
 
-Тесты `app/` (модель данных, карта, инструменты, UI — весь Этап 0-4
-переезда с QGIS) частью работают на голом stdlib, частью требуют
-tkinter/opencv — там же, где создан `app/.venv`:
+Тесты `app/` (в `app/tests/`: модель данных, карта, инструменты, UI — весь
+переезд с QGIS) частью работают на голом stdlib, частью требуют
+tkinter/opencv — там же, где создан `app/.venv`. `-t .` обязателен — иначе
+`core`/`mapview`/`ui` не найдутся как пакеты:
 
 ```bash
-cd app && python3 -m unittest discover -p "test_*.py" -v         # чистый Python
-cd app && .venv/bin/python -m unittest discover -p "test_*.py" -v  # + tkinter/cv2
+cd app && python3 -m unittest discover -s tests -t . -v         # чистый Python
+cd app && .venv/bin/python -m unittest discover -s tests -t . -v  # + tkinter/cv2
 ```
