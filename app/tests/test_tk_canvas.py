@@ -202,5 +202,134 @@ class TestTouchpadScrollZoom(TkTestCase):
             self.assertEqual(canvas.meters_per_pixel, mupp_before)
 
 
+def _fire(widget, funcid: str):
+    """Эмулирует событие canvas-item'а (tag_bind), зарегистрированное через
+    <Enter>/<Leave> — event_generate() в headless-окружении без
+    WindowServer виснет (см. заметку в _smoke_tk_canvas.py), поэтому
+    вызываем зарегистрированную Tcl-команду напрямую с фиктивными
+    %-полями события."""
+    name = funcid.split('"[')[1].split(' ')[0]
+    widget.tk.call(name, 0, 0, 0, 0, 0, '??', 0, 0, 0, 0, 0, 0, 0, '??',
+                    0, 0, 0, 0, '??')
+
+
+class TestRelationRendering(TkTestCase):
+    """3.2.5: связь рисуется обычной линией, без стрелок — ни для
+    однонаправленной, ни для двусторонней (bidirectional влияет только на
+    семантику/данные, не на то, как линия выглядит)."""
+
+    def _canvas_with_relation(self, bidirectional: bool):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        canvas = make_canvas(self.root, tmp.name, mupp=1.0)
+        canvas.center = (0.0, 0.0)
+        feature = {"geometry": [(-50.0, 0.0), (50.0, 0.0)],
+                   "attrs": {"id": "R-001", "floor": 1,
+                             "bidirectional": bidirectional}}
+        canvas.set_features({"Point": [], "Line": [], "Polygon": [],
+                              "Relation": [feature]})
+        return canvas
+
+    def _relation_line_item(self, canvas):
+        return [it for it in canvas.widget.find_all()
+                if canvas.widget.type(it) == "line"][0]
+
+    def test_one_directional_has_no_arrow(self):
+        canvas = self._canvas_with_relation(bidirectional=False)
+        item = self._relation_line_item(canvas)
+        self.assertEqual(canvas.widget.itemcget(item, "arrow"), "none")
+
+    def test_bidirectional_has_no_arrow(self):
+        canvas = self._canvas_with_relation(bidirectional=True)
+        item = self._relation_line_item(canvas)
+        self.assertEqual(canvas.widget.itemcget(item, "arrow"), "none")
+
+
+class TestPointHover(TkTestCase):
+    """При наведении курсора на точку она подсвечивается (обводка ярче и
+    крупнее), при уходе курсора — возвращается к исходному виду."""
+
+    def _canvas_with_point(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        canvas = make_canvas(self.root, tmp.name, mupp=1.0)
+        canvas.center = (0.0, 0.0)
+        feature = {"geometry": (0.0, 0.0), "attrs": {"id": "P-001", "floor": 1}}
+        canvas.set_features({"Point": [feature], "Line": [], "Polygon": [],
+                              "Relation": []})
+        item = [it for it in canvas.widget.find_all()
+                if canvas.widget.type(it) == "oval"][0]
+        return canvas, item
+
+    def test_enter_highlights_then_leave_restores(self):
+        canvas, item = self._canvas_with_point()
+        original_coords = canvas.widget.coords(item)
+        self.assertEqual(canvas.widget.itemcget(item, "outline"), "white")
+
+        _fire(canvas.widget, canvas.widget.tag_bind(item, "<Enter>"))
+        self.assertNotEqual(canvas.widget.itemcget(item, "outline"), "white")
+        self.assertNotEqual(canvas.widget.coords(item), original_coords)
+
+        _fire(canvas.widget, canvas.widget.tag_bind(item, "<Leave>"))
+        self.assertEqual(canvas.widget.itemcget(item, "outline"), "white")
+        self.assertEqual(canvas.widget.coords(item), original_coords)
+
+
+class TestFeatureDoubleClick(TkTestCase):
+    """Двойной клик по фиче должен открывать панель атрибутов независимо
+    от активного инструмента — реализовано через tag_bind на самом
+    элементе (не <Double-Button-1> на виджете, который уже занят
+    LineTool/PolygonTool под "завершить рисование")."""
+
+    def _canvas_with(self, features_by_type):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        canvas = make_canvas(self.root, tmp.name, mupp=1.0)
+        canvas.center = (0.0, 0.0)
+        base = {"Point": [], "Line": [], "Polygon": [], "Relation": []}
+        base.update(features_by_type)
+        canvas.set_features(base)
+        return canvas
+
+    def _first_item_of_type(self, canvas, tk_type):
+        return [it for it in canvas.widget.find_all()
+                if canvas.widget.type(it) == tk_type][0]
+
+    def test_point_double_click_emits_signal(self):
+        canvas = self._canvas_with(
+            {"Point": [{"geometry": (0.0, 0.0), "attrs": {"id": "P-001", "floor": 1}}]})
+        item = self._first_item_of_type(canvas, "oval")
+        received = []
+        canvas.feature_double_clicked.connect(
+            lambda gt, obj_id: received.append((gt, obj_id)))
+        _fire(canvas.widget, canvas.widget.tag_bind(item, "<Double-Button-1>"))
+        self.assertEqual(received, [("Point", "P-001")])
+
+    def test_polygon_double_click_emits_signal(self):
+        canvas = self._canvas_with({"Polygon": [
+            {"geometry": [(-10, -10), (10, -10), (10, 10), (-10, 10)],
+             "attrs": {"id": "O-001", "floor": 1}}]})
+        item = self._first_item_of_type(canvas, "polygon")
+        received = []
+        canvas.feature_double_clicked.connect(
+            lambda gt, obj_id: received.append((gt, obj_id)))
+        _fire(canvas.widget, canvas.widget.tag_bind(item, "<Double-Button-1>"))
+        self.assertEqual(received, [("Polygon", "O-001")])
+
+    def test_relation_double_click_emits_signal(self):
+        canvas = self._canvas_with({"Relation": [
+            {"geometry": [(-50.0, 0.0), (50.0, 0.0)],
+             "attrs": {"id": "R-001", "floor": 1}}]})
+        item = self._first_item_of_type(canvas, "line")
+        received = []
+        canvas.feature_double_clicked.connect(
+            lambda gt, obj_id: received.append((gt, obj_id)))
+        _fire(canvas.widget, canvas.widget.tag_bind(item, "<Double-Button-1>"))
+        self.assertEqual(received, [("Relation", "R-001")])
+
+
 if __name__ == "__main__":
     unittest.main()

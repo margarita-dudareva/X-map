@@ -10,7 +10,7 @@ from tkinter import ttk
 
 from core.events import Signal
 
-ICONS = {"Point": "📍", "Line": "〰", "Polygon": "⬡", "Image": "🖼"}
+ICONS = {"Point": "📍", "Line": "〰", "Polygon": "⬡", "Image": "🖼", "Relation": "➜"}
 
 
 class LeftPanel:
@@ -103,6 +103,24 @@ class LeftPanel:
             return
         icon = ICONS.get(geom_type, "•")
         self.tree.item(node, text=f"{icon} {label}")
+
+    def rename_item(self, old_obj_id: str, new_obj_id: str, geom_type: str,
+                     label: str = None):
+        """Переносит запись об объекте на новый obj_id — после
+        переименования "id" через панель атрибутов узел дерева тот же, но
+        ключ в _obj_nodes, отображаемый текст и values (по ним клик по
+        строке узнаёт, какой obj_id кликнули) всё ещё указывают на старый
+        id. Без этого объект в списке визуально "не переименовывается" и
+        перестаёт откликаться на клики/move_item_floor до перезагрузки
+        проекта, хотя в хранилище id уже сменился."""
+        node = self._obj_nodes.pop(old_obj_id, None)
+        if node is None:
+            return
+        self._obj_nodes[new_obj_id] = node
+        self.tree.item(node, values=(new_obj_id,))
+        icon = ICONS.get(geom_type, "•")
+        text = label if label is not None else new_obj_id
+        self.tree.item(node, text=f"{icon} {text}")
 
     def move_item_floor(self, obj_id: str, floor: int):
         """Переносит уже существующий объект в другую этажную группу

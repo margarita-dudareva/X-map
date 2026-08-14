@@ -8,6 +8,7 @@ events.Signal, а виджеты (когда появятся в tk_app.py) са
 store — сюда прилетает только create/delete/attrs/undo/выбор/загрузка.
 """
 from core.events import Signal
+from core.geometry import convex_hull
 
 
 class ObjectManager:
@@ -19,6 +20,7 @@ class ObjectManager:
         self._point_counter = 0
         self._line_counter = 0
         self._poly_counter = 0
+        self._relation_counter = 0
 
         self.object_created = Signal()   # obj_id, geom_type, floor
         self.object_deleted = Signal()   # obj_id, geom_type
@@ -49,6 +51,23 @@ class ObjectManager:
         self._after_create(obj_id, "Polygon")
         return obj_id
 
+    def create_relation(self, from_id: str, to_id: str) -> str | None:
+        """Связь (3.2.5): направленная линия между двумя точками — from_id
+        и to_id должны быть id уже существующих Point. geometry снимается
+        с их текущих координат один раз, при создании (как у Line)."""
+        from_feature = self.store.find("Point", from_id)
+        to_feature = self.store.find("Point", to_id)
+        if from_feature is None or to_feature is None:
+            return None
+        self._relation_counter += 1
+        obj_id = f"R-{self._relation_counter:03d}"
+        self.store.add(
+            "Relation", [from_feature["geometry"], to_feature["geometry"]],
+            obj_id=obj_id, floor=self.current_floor,
+            **{"from": from_id, "to": to_id})
+        self._after_create(obj_id, "Relation")
+        return obj_id
+
     def _after_create(self, obj_id: str, geom_type: str):
         self.undo_mgr.push_create(obj_id, geom_type)
         self.object_created.emit(obj_id, geom_type, self.current_floor)
@@ -63,6 +82,56 @@ class ObjectManager:
             obj_id, geom_type, feature["geometry"], feature["attrs"])
         self.store.delete(geom_type, obj_id)
         self.object_deleted.emit(obj_id, geom_type)
+
+    # ─── объединение (мультивыбор) ─────────────────────────────────────────
+
+    def merge(self, items: list) -> str | None:
+        """items: [(obj_id, geom_type), ...] — 2+ объектов ОДНОГО типа,
+        Line или Polygon (Point/Relation не поддерживаются: у точки нет
+        формы, чтобы её с чем-то объединять, а Relation — снимок координат
+        двух точек, см. create_relation). Удаляет исходные объекты и
+        создаёт один новый на их месте:
+        - Line — конкатенация точек в порядке items;
+        - Polygon — выпуклая оболочка всех вершин (core.geometry.
+          convex_hull) — настоящего union произвольных полигонов (с учётом
+          вогнутостей/дыр) в проекте нет, hull — простое и всегда
+          корректное (без самопересечений) приближение.
+
+        Возвращает id нового объекта, либо None, если объединить нельзя —
+        тогда store не трогается вообще (ничего не удаляется)."""
+        if len(items) < 2:
+            return None
+        geom_types = {gt for _, gt in items}
+        if geom_types not in ({"Line"}, {"Polygon"}):
+            return None
+        geom_type = next(iter(geom_types))
+
+        features = []
+        for obj_id, gt in items:
+            feature = self.store.find(gt, obj_id)
+            if feature is None:
+                return None
+            features.append(feature)
+
+        all_points = [p for f in features for p in f["geometry"]]
+        if geom_type == "Polygon":
+            new_geometry = convex_hull(all_points)
+            if len(new_geometry) < 3:
+                return None
+        else:
+            new_geometry = all_points
+
+        floor = features[0]["attrs"].get("floor", self.current_floor)
+        for obj_id, gt in items:
+            self.delete(obj_id, gt)
+
+        prev_floor = self.current_floor
+        self.current_floor = floor
+        try:
+            return (self.create_line(new_geometry) if geom_type == "Line"
+                    else self.create_polygon(new_geometry))
+        finally:
+            self.current_floor = prev_floor
 
     # ─── отмена ──────────────────────────────────────────────────────────
 
@@ -113,9 +182,10 @@ class ObjectManager:
             self.object_created.emit(obj_id, geom_type, actual_floor)
 
     def _next_id(self, geom_type: str) -> str:
-        prefix = {"Point": "P", "Line": "L", "Polygon": "O"}[geom_type]
+        prefix = {"Point": "P", "Line": "L", "Polygon": "O", "Relation": "R"}[geom_type]
         counter = {"Point": self._point_counter, "Line": self._line_counter,
-                   "Polygon": self._poly_counter}[geom_type] + 1
+                   "Polygon": self._poly_counter,
+                   "Relation": self._relation_counter}[geom_type] + 1
         return f"{prefix}-{counter:03d}"
 
     def _bump_counter(self, geom_type: str):
@@ -125,10 +195,13 @@ class ObjectManager:
             self._line_counter += 1
         elif geom_type == "Polygon":
             self._poly_counter += 1
+        elif geom_type == "Relation":
+            self._relation_counter += 1
 
     def clear(self):
         self.store.clear()
         self._point_counter = self._line_counter = self._poly_counter = 0
+        self._relation_counter = 0
         self.cleared.emit()
 
     def count(self) -> int:
@@ -139,6 +212,6 @@ class ObjectManager:
             {"id": feature["attrs"]["id"],
              "floor": feature["attrs"].get("floor", 1),
              "geom_type": geom_type}
-            for geom_type in ("Point", "Line", "Polygon")
+            for geom_type in ("Point", "Line", "Polygon", "Relation")
             for feature in self.store.get_all(geom_type)
         ]

@@ -3,7 +3,7 @@ import unittest
 
 from mapview.overlay_geometry import (
     rotate_point, hit_test, scale_factor, angle_delta,
-    ROTATE_HANDLE_OFFSET,
+    ROTATE_HANDLE_OFFSET, rotate_points, scale_points,
 )
 
 
@@ -84,6 +84,45 @@ class TestAngleDelta(unittest.TestCase):
 
     def test_half_turn(self):
         self.assertAlmostEqual(abs(angle_delta(10, 0, -10, 0)), 180.0)
+
+
+class TestRotatePoints(unittest.TestCase):
+    """rotate_points — та же математика, что rotate_point, но для списка
+    (используется TransformTool в tk_tools.py для поворота полигона/линии
+    целиком через маркер, не только для оверлея изображения)."""
+
+    def test_rotates_around_pivot(self):
+        points = [(10, 0), (20, 0)]
+        result = rotate_points(points, pivot=(10, 0), angle_deg=90)
+        self.assertEqual(result[0], (10.0, 0.0))  # точка-пивот не двигается
+        self.assertAlmostEqual(result[1][0], 10.0, places=9)
+        self.assertAlmostEqual(result[1][1], 10.0, places=9)
+
+    def test_zero_rotation_is_identity(self):
+        points = [(1, 2), (3, 4)]
+        self.assertEqual(rotate_points(points, (0, 0), 0), [(1.0, 2.0), (3.0, 4.0)])
+
+    def test_does_not_mutate_original(self):
+        points = [(10, 0)]
+        rotate_points(points, (0, 0), 90)
+        self.assertEqual(points, [(10, 0)])
+
+
+class TestScalePoints(unittest.TestCase):
+    def test_scales_around_pivot(self):
+        points = [(0, 0), (10, 0), (10, 10)]
+        result = scale_points(points, pivot=(0, 0), factor=2.0)
+        self.assertEqual(result, [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0)])
+
+    def test_pivot_not_at_origin(self):
+        points = [(10, 10), (20, 10)]
+        result = scale_points(points, pivot=(10, 10), factor=3.0)
+        self.assertEqual(result, [(10.0, 10.0), (40.0, 10.0)])
+
+    def test_does_not_mutate_original(self):
+        points = [(10, 0)]
+        scale_points(points, (0, 0), 2.0)
+        self.assertEqual(points, [(10, 0)])
 
 
 if __name__ == "__main__":

@@ -213,6 +213,35 @@ class TestLabelAndUpdates(TkTestCase):
         panel.move_item_floor("nope", 3)  # не должно бросать
         self.assertNotIn(3, panel._floor_nodes)
 
+    def test_rename_item_rekeys_updates_text_and_values(self):
+        """Регрессия: после переименования "id" через панель атрибутов
+        строка в дереве должна и выглядеть, и откликаться на клики/
+        move_item_floor по НОВОМУ id, а не оставаться привязанной к
+        старому до перезагрузки проекта."""
+        panel = LeftPanel(self.root)
+        panel.add_item("P-001", "Point", 1)
+        node = panel._obj_nodes["P-001"]
+
+        panel.rename_item("P-001", "MY-NAME", "Point")
+
+        self.assertNotIn("P-001", panel._obj_nodes)
+        self.assertIs(panel._obj_nodes["MY-NAME"], node)
+        self.assertEqual(panel.tree.item(node, "text"), "📍 MY-NAME")
+        self.assertEqual(panel.tree.item(node, "values"), ("MY-NAME",))
+
+    def test_rename_item_then_move_item_floor_finds_it_by_new_id(self):
+        panel = LeftPanel(self.root)
+        panel.add_item("P-001", "Point", 1)
+        panel.rename_item("P-001", "MY-NAME", "Point")
+        panel.move_item_floor("MY-NAME", 2)
+        node = panel._obj_nodes["MY-NAME"]
+        self.assertEqual(panel.tree.parent(node), panel._floor_nodes[2])
+
+    def test_rename_item_missing_obj_is_noop(self):
+        panel = LeftPanel(self.root)
+        panel.rename_item("nope", "new", "Point")  # не должно бросать
+        self.assertNotIn("new", panel._obj_nodes)
+
 
 class TestFloorVisibility(TkTestCase):
     def test_toggle_floor_hides_then_shows(self):

@@ -246,6 +246,27 @@ class TestSave(TkTestCase):
             sorted(candidates),
             sorted([(1, "Point", "points", 1), (2, "Line", "lines", 1)]))
 
+    def test_save_candidates_include_relations(self):
+        pm, obj_mgr, left_panel, status = self.make_pm()
+        p1 = obj_mgr.create_point(0, 0)
+        p2 = obj_mgr.create_point(10, 10)
+        obj_mgr.create_relation(p1, p2)
+        candidates = pm._save_candidates()
+        self.assertIn((1, "Relation", "relations", 1), candidates)
+
+    def test_save_and_reload_round_trips_relation(self):
+        pm, obj_mgr, left_panel, status = self.make_pm()
+        p1 = obj_mgr.create_point(0, 0)
+        p2 = obj_mgr.create_point(10, 10)
+        rel_id = obj_mgr.create_relation(p1, p2)
+        with tempfile.TemporaryDirectory() as tmp, self.patched_settings(tmp):
+            pm._save_files(pm._save_candidates(), keep_existing=False, project_dir=tmp)
+            pm.load_from_dir(tmp)
+        loaded = obj_mgr.store.find("Relation", rel_id)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded["attrs"]["from"], p1)
+        self.assertEqual(loaded["attrs"]["to"], p2)
+
     def test_save_writes_geojson_and_manifest(self):
         pm, obj_mgr, left_panel, status = self.make_pm()
         obj_mgr.create_point(100.0, 200.0)

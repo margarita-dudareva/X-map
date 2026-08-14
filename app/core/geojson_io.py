@@ -11,15 +11,21 @@ import os
 
 from .geo import lonlat_to_3857, merc_to_lonlat
 
-_GEOJSON_TYPE = {"Point": "Point", "Line": "LineString", "Polygon": "Polygon"}
-_FROM_GEOJSON_TYPE = {v: k for k, v in _GEOJSON_TYPE.items()}
+_GEOJSON_TYPE = {"Point": "Point", "Line": "LineString", "Polygon": "Polygon",
+                  "Relation": "LineString"}
+# У Line и Relation одинаковый GeoJSON-тип (LineString) — при обратном
+# разборе тип geom_type для них выбирается не по геометрии, а по тому, из
+# какого файла фичи загружены (см. ProjectManager._save_candidates,
+# сохраняющий Point/Line/Polygon/Relation в отдельные файлы), поэтому здесь
+# для парсинга сопоставляем LineString с "Line" по умолчанию.
+_FROM_GEOJSON_TYPE = {"Point": "Point", "LineString": "Line", "Polygon": "Polygon"}
 
 
 def _geometry_to_lonlat(geom_type: str, geometry):
     if geom_type == "Point":
         x, y = geometry
         return list(merc_to_lonlat(x, y))
-    if geom_type == "Line":
+    if geom_type in ("Line", "Relation"):
         return [list(merc_to_lonlat(x, y)) for x, y in geometry]
     if geom_type == "Polygon":
         return [[list(merc_to_lonlat(x, y)) for x, y in geometry]]
@@ -92,5 +98,11 @@ def parse_features(data: dict) -> list:
         geom_type, geometry = _geometry_from_lonlat(geom.get("type", ""), coords)
         if geom_type is None:
             continue
-        result.append((geom_type, geometry, feat.get("properties", {})))
+        properties = feat.get("properties", {})
+        if geom_type == "Line" and "from" in properties and "to" in properties:
+            # У Line и Relation (3.2.5) одинаковый GeoJSON-тип LineString —
+            # различить их можно только по properties: from/to бывают
+            # только у Relation (см. SCHEMAS в feature_store.py).
+            geom_type = "Relation"
+        result.append((geom_type, geometry, properties))
     return result

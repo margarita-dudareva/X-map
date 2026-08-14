@@ -21,10 +21,22 @@
       "type": "polygons"
     },
     {
+      "name": "relations",
+      "floor": 1,
+      "file": "floor_1/relations.geojson",
+      "type": "relations"
+    },
+    {
       "name": "points",
       "floor": 2,
       "file": "floor_2/points.geojson",
       "type": "points"
+    },
+    {
+      "name": "polygons",
+      "floor": 2,
+      "file": "floor_2/polygons.geojson",
+      "type": "polygons"
     },
     {
       "name": "points",

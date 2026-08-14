@@ -23,6 +23,28 @@ def rotate_point(x, y, angle_deg):
     return x * cos_a - y * sin_a, x * sin_a + y * cos_a
 
 
+def rotate_points(points, pivot, angle_deg):
+    """Поворачивает список точек вокруг pivot на angle_deg — та же
+    экранная конвенция, что и rotate_point. Используется не только
+    оверлеем, но и TransformTool (tk_tools.py) для поворота полигона/линии
+    целиком через маркеры: расчёт всегда в экранных координатах, чтобы
+    направление поворота совпадало с тем, что пользователь тащит мышью
+    (ось Y карты направлена вверх, экрана — вниз; если бы считали в
+    координатах карты, поворот на глаз шёл бы в обратную сторону)."""
+    px, py = pivot
+    result = []
+    for x, y in points:
+        dx, dy = rotate_point(x - px, y - py, angle_deg)
+        result.append((px + dx, py + dy))
+    return result
+
+
+def scale_points(points, pivot, factor):
+    """Масштабирует список точек вокруг pivot в factor раз."""
+    px, py = pivot
+    return [(px + (x - px) * factor, py + (y - py) * factor) for x, y in points]
+
+
 def to_local_unrotated(dx, dy, rotation_deg):
     """Переводит экранное смещение от центра в собственную (неповёрнутую)
     систему координат изображения."""

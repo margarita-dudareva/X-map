@@ -96,7 +96,7 @@ def polygon_intersects_rect(points, rect) -> bool:
 def centroid(geom_type: str, points):
     if geom_type == "Point":
         return points[0]
-    if geom_type == "Line":
+    if geom_type in ("Line", "Relation"):
         n = len(points)
         return (sum(p[0] for p in points) / n,
                 sum(p[1] for p in points) / n)
@@ -131,6 +131,44 @@ def move_vertex(points, index: int, new_point):
     return result
 
 
+def translate_points(points, dx: float, dy: float):
+    """Сдвигает все точки на (dx, dy) без изменения формы — перемещение
+    Line/Polygon целиком (MoveTool), в отличие от move_vertex (одна
+    вершина)."""
+    return [(x + dx, y + dy) for x, y in points]
+
+
+def convex_hull(points):
+    """Выпуклая оболочка набора точек (алгоритм Эндрю, monotone chain).
+    Используется при объединении нескольких полигонов в один
+    (ObjectManager.merge) — настоящий геометрический union произвольных
+    полигонов (с учётом дыр/вогнутостей) в проекте не реализован, hull —
+    простое и всегда корректное (без самопересечений) приближение.
+    Возвращает вершины оболочки против часовой стрелки, без повторения
+    первой точки в конце (как и остальные Polygon в этом проекте —
+    кольцо замыкается неявно, см. _draw_features/point_in_polygon)."""
+    pts = sorted(set(points))
+    if len(pts) <= 2:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+
+    return lower[:-1] + upper[:-1]
+
+
 def nearest_vertex_index(points, pt, tolerance: float):
     """Индекс ближайшей вершины в пределах tolerance, иначе None."""
     best_i, best_d = None, tolerance
@@ -139,6 +177,40 @@ def nearest_vertex_index(points, pt, tolerance: float):
         if d <= best_d:
             best_i, best_d = i, d
     return best_i
+
+
+def circle_to_polygon(center, radius: float, n: int = 64):
+    """Окружность как замкнутая ломаная из n вершин (см. ellipse_to_polygon
+    — частный случай с равными полуосями)."""
+    return ellipse_to_polygon(center, radius, radius, 0.0, n)
+
+
+def ellipse_to_polygon(center, semi_a: float, semi_b: float, angle: float,
+                        n: int = 64):
+    """Эллипс (центр + полуоси semi_a/semi_b + поворот angle в радианах,
+    против часовой) как замкнутая ломаная из n вершин — тем же способом,
+    каким инструменты рисования фигур (3.2.4) хранят круг/овал: как
+    обычный Polygon."""
+    cx, cy = center
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    points = []
+    for i in range(n):
+        t = 2 * math.pi * i / n
+        x, y = semi_a * math.cos(t), semi_b * math.sin(t)
+        points.append((cx + x * cos_a - y * sin_a, cy + x * sin_a + y * cos_a))
+    return points
+
+
+def square_from_center(center, half_side: float):
+    """4 угла квадрата с центром center и полустороной half_side, без
+    поворота (по спецификации у квадрата, в отличие от овала, угла нет)."""
+    cx, cy = center
+    return [
+        (cx - half_side, cy - half_side),
+        (cx + half_side, cy - half_side),
+        (cx + half_side, cy + half_side),
+        (cx - half_side, cy + half_side),
+    ]
 
 
 def closest_point_on_segment(pt, a, b):
@@ -152,3 +224,36 @@ def closest_point_on_segment(pt, a, b):
         return a
     t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length_sq))
     return (ax + t * dx, ay + t * dy)
+
+
+def nearest_segment_index(points, pt, tolerance: float, closed: bool = False):
+    """Индекс сегмента (points[i] -> points[i+1]), к которому pt ближе
+    всего в пределах tolerance, иначе None. closed=True добавляет
+    замыкающее ребро полигона (последняя точка -> первая) с индексом
+    len(points) - 1 — insert_vertex(points, len(points) - 1, ...) тогда
+    корректно добавляет вершину в конец списка."""
+    segments = list(_segments(points))
+    if closed and len(points) > 1:
+        segments.append((points[-1], points[0]))
+    best_i, best_d = None, tolerance
+    for i, (a, b) in enumerate(segments):
+        proj = closest_point_on_segment(pt, a, b)
+        d = math.hypot(proj[0] - pt[0], proj[1] - pt[1])
+        if d <= best_d:
+            best_i, best_d = i, d
+    return best_i
+
+
+def insert_vertex(points, segment_index: int, new_point):
+    """Вставляет new_point сразу после points[segment_index] — то есть
+    внутрь сегмента segment_index -> segment_index + 1."""
+    result = list(points)
+    result.insert(segment_index + 1, new_point)
+    return result
+
+
+def delete_vertex(points, index: int):
+    result = list(points)
+    del result[index]
+    return result
+

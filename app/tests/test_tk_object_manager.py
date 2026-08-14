@@ -39,6 +39,119 @@ class TestCreate(unittest.TestCase):
         self.assertFalse(undo.is_empty())
 
 
+class TestCreateRelation(unittest.TestCase):
+    """3.2.5: связь — направленная линия между двумя уже существующими
+    точками, geometry снимается с их координат в момент создания."""
+
+    def test_create_relation_snapshots_point_geometry(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0, 0)
+        p2 = mgr.create_point(10, 20)
+        rel_id = mgr.create_relation(p1, p2)
+        self.assertEqual(rel_id, "R-001")
+        f = store.find("Relation", rel_id)
+        self.assertEqual(f["geometry"], [(0, 0), (10, 20)])
+        self.assertEqual(f["attrs"]["from"], p1)
+        self.assertEqual(f["attrs"]["to"], p2)
+
+    def test_create_relation_missing_point_returns_none(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0, 0)
+        self.assertIsNone(mgr.create_relation(p1, "P-999"))
+        self.assertEqual(store.count("Relation"), 0)
+
+    def test_create_relation_emits_object_created(self):
+        mgr, _, _ = make_mgr()
+        p1 = mgr.create_point(0, 0)
+        p2 = mgr.create_point(1, 1)
+        received = []
+        mgr.object_created.connect(lambda *a: received.append(a))
+        rel_id = mgr.create_relation(p1, p2)
+        self.assertIn((rel_id, "Relation", 1), received)
+
+    def test_create_relation_pushes_undo_entry(self):
+        mgr, _, undo = make_mgr()
+        p1 = mgr.create_point(0, 0)
+        p2 = mgr.create_point(1, 1)
+        mgr.create_relation(p1, p2)
+        popped = undo.pop()
+        self.assertEqual(popped["action"], "create")
+        self.assertEqual(popped["geom_type"], "Relation")
+
+
+class TestMerge(unittest.TestCase):
+    """Объединение нескольких объектов мультивыбора в один (Line —
+    конкатенация точек, Polygon — выпуклая оболочка); Point/Relation,
+    смешанные типы и меньше 2 объектов не объединяются."""
+
+    def test_merge_polygons_replaces_them_with_convex_hull(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+        p2 = mgr.create_polygon([(10, 0), (20, 0), (20, 10), (10, 10)])
+        new_id = mgr.merge([(p1, "Polygon"), (p2, "Polygon")])
+        self.assertIsNotNone(new_id)
+        self.assertIsNone(store.find("Polygon", p1))
+        self.assertIsNone(store.find("Polygon", p2))
+        self.assertEqual(set(store.find("Polygon", new_id)["geometry"]),
+                          {(0, 0), (20, 0), (20, 10), (0, 10)})
+
+    def test_merge_lines_concatenates_points_in_order(self):
+        mgr, store, _ = make_mgr()
+        l1 = mgr.create_line([(0, 0), (10, 0)])
+        l2 = mgr.create_line([(20, 0), (30, 0)])
+        new_id = mgr.merge([(l1, "Line"), (l2, "Line")])
+        self.assertEqual(store.find("Line", new_id)["geometry"],
+                          [(0, 0), (10, 0), (20, 0), (30, 0)])
+
+    def test_merge_keeps_original_floor(self):
+        mgr, store, _ = make_mgr()
+        mgr.current_floor = 3
+        p1 = mgr.create_polygon([(0, 0), (10, 0), (10, 10)])
+        p2 = mgr.create_polygon([(20, 0), (30, 0), (30, 10)])
+        mgr.current_floor = 1  # переключились на другой этаж перед merge
+        new_id = mgr.merge([(p1, "Polygon"), (p2, "Polygon")])
+        self.assertEqual(store.find("Polygon", new_id)["attrs"]["floor"], 3)
+        self.assertEqual(mgr.current_floor, 1)  # current_floor восстановлен
+
+    def test_merge_emits_object_created_and_deleted(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_polygon([(0, 0), (10, 0), (10, 10)])
+        p2 = mgr.create_polygon([(20, 0), (30, 0), (30, 10)])
+        created = []
+        deleted = []
+        mgr.object_created.connect(lambda *a: created.append(a))
+        mgr.object_deleted.connect(lambda *a: deleted.append(a))
+        new_id = mgr.merge([(p1, "Polygon"), (p2, "Polygon")])
+        self.assertEqual(set(deleted), {(p1, "Polygon"), (p2, "Polygon")})
+        self.assertEqual(created, [(new_id, "Polygon", 1)])
+
+    def test_merge_points_is_unsupported(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0, 0)
+        p2 = mgr.create_point(1, 1)
+        self.assertIsNone(mgr.merge([(p1, "Point"), (p2, "Point")]))
+        self.assertEqual(store.count("Point"), 2)  # ничего не тронуто
+
+    def test_merge_mixed_types_is_unsupported(self):
+        mgr, store, _ = make_mgr()
+        poly = mgr.create_polygon([(0, 0), (10, 0), (10, 10)])
+        line = mgr.create_line([(0, 0), (10, 0)])
+        self.assertIsNone(mgr.merge([(poly, "Polygon"), (line, "Line")]))
+        self.assertIsNotNone(store.find("Polygon", poly))
+        self.assertIsNotNone(store.find("Line", line))
+
+    def test_merge_single_object_is_unsupported(self):
+        mgr, store, _ = make_mgr()
+        poly = mgr.create_polygon([(0, 0), (10, 0), (10, 10)])
+        self.assertIsNone(mgr.merge([(poly, "Polygon")]))
+
+    def test_merge_missing_object_returns_none_without_side_effects(self):
+        mgr, store, _ = make_mgr()
+        poly = mgr.create_polygon([(0, 0), (10, 0), (10, 10)])
+        self.assertIsNone(mgr.merge([(poly, "Polygon"), ("O-999", "Polygon")]))
+        self.assertIsNotNone(store.find("Polygon", poly))  # не удалён
+
+
 class TestDelete(unittest.TestCase):
     def test_delete_removes_from_store(self):
         mgr, store, _ = make_mgr()

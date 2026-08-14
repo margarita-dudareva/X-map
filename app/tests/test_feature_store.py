@@ -26,6 +26,18 @@ class TestAdd(unittest.TestCase):
         self.assertEqual(f["attrs"]["color"], "#ff0000")
         self.assertEqual(f["attrs"]["area"], 42.0)
 
+    def test_add_relation_defaults_include_from_to(self):
+        f = self.store.add("Relation", [(0, 0), (1, 1)], obj_id="R-001",
+                            **{"from": "P-001", "to": "P-002"})
+        self.assertEqual(f["attrs"]["from"], "P-001")
+        self.assertEqual(f["attrs"]["to"], "P-002")
+        self.assertEqual(set(f["attrs"].keys()), set(SCHEMAS["Relation"]))
+
+    def test_add_relation_defaults_to_bidirectional(self):
+        f = self.store.add("Relation", [(0, 0), (1, 1)], obj_id="R-001",
+                            **{"from": "P-001", "to": "P-002"})
+        self.assertIs(f["attrs"]["bidirectional"], True)
+
     def test_features_of_different_types_are_isolated(self):
         self.store.add("Point", (0, 0), obj_id="P-001")
         self.store.add("Line", [(0, 0), (1, 1)], obj_id="L-001")

@@ -7,13 +7,34 @@
 """
 import tkinter
 
+from core.events import Signal
 from .tile_math import zoom_for_scale, native_mupp, tile_origin, visible_tiles, TILE_SIZE
 from .tile_provider import TileProvider, bgr_to_ppm_bytes
 
 DEFAULT_POINT_COLOR = "#185FA5"
 DEFAULT_LINE_COLOR = "#1D9E75"
 DEFAULT_POLYGON_COLOR = "#185FA5"
+DEFAULT_RELATION_COLOR = "#D68910"
 LABEL_COLOR = "#0C447C"
+POINT_HOVER_COLOR = "#FFD400"
+SELECTION_COLOR = "#2ECC71"
+SELECTION_WIDTH = 3
+
+# Дальше последнего тайлового уровня (z=19, см. zoom_for_scale) новых
+# тайлов не появляется — meters_per_pixel без ограничения снизу продолжает
+# уменьшаться, а screen_tile_size в _draw_basemap растёт без остановки:
+# cv2.resize пытается растянуть тайл 256x256 до тысяч пикселей, и на
+# каждый скролл это подвисание/зависание. Ограничиваем зум небольшим
+# запасом (4x) сверх нативного разрешения последнего уровня.
+MIN_METERS_PER_PIXEL = native_mupp(19) / 4
+
+# Шаг зума на одно событие колеса/тачпада. Было 1.2 (20% за щелчок) —
+# ощущалось как рывок; теперь мельче, зум колесом/скроллом идёт
+# заметно плавнее. Кнопки +/- на тулбаре (ZoomClickTool) — отдельный,
+# осознанный клик, их шаг не трогаем.
+WHEEL_ZOOM_FACTOR = 1.08
+TOUCHPAD_ZOOM_SENSITIVITY = 0.004
+TOUCHPAD_ZOOM_CLAMP = (0.9, 1.1)
 
 
 def decode_touchpad_delta(raw: int):
@@ -39,8 +60,10 @@ class MapCanvas:
 
         self.center = (0.0, 0.0)
         self.meters_per_pixel = native_mupp(15)
-        self._features = {"Point": [], "Line": [], "Polygon": []}
+        self.feature_double_clicked = Signal()  # geom_type, obj_id
+        self._features = {"Point": [], "Line": [], "Polygon": [], "Relation": []}
         self._hidden_floors = set()
+        self._selected_ids = set()  # {(geom_type, obj_id), ...} — подсветка выделения
         self._tile_images = []  # держим ссылки, иначе Tk соберёт PhotoImage
         self._drag_start = None
         self._drag_start_center = None
@@ -113,7 +136,8 @@ class MapCanvas:
         """Зумирует так, чтобы точка под экранными (px, py) осталась на
         месте — привычное поведение зума колесом к курсору."""
         mx, my = self.screen_to_map(px, py)
-        self.meters_per_pixel *= factor
+        self.meters_per_pixel = max(
+            MIN_METERS_PER_PIXEL, self.meters_per_pixel * factor)
         self.center = (
             mx - (px - self._width / 2) * self.meters_per_pixel,
             my + (py - self._height / 2) * self.meters_per_pixel,
@@ -121,14 +145,15 @@ class MapCanvas:
         self.redraw()
 
     def _on_wheel_windows_mac(self, event):
-        factor = (1 / 1.2) if event.delta > 0 else 1.2
+        factor = (1 / WHEEL_ZOOM_FACTOR) if event.delta > 0 else WHEEL_ZOOM_FACTOR
         self.zoom_at(event.x, event.y, factor)
 
     def _on_touchpad_scroll(self, event):
         _dx, dy = decode_touchpad_delta(event.delta)
         if dy == 0:
             return
-        factor = max(0.5, min(2.0, 1.0 - dy * 0.01))
+        lo, hi = TOUCHPAD_ZOOM_CLAMP
+        factor = max(lo, min(hi, 1.0 - dy * TOUCHPAD_ZOOM_SENSITIVITY))
         self.zoom_at(event.x, event.y, factor)
 
     # ─── пан (вызывается из tk_tools.PanTool, когда он активен) ──────────
@@ -164,6 +189,15 @@ class MapCanvas:
 
     def get_hidden_floors(self) -> set:
         return set(self._hidden_floors)
+
+    def set_selection(self, items):
+        """items: [(geom_type, obj_id), ...] — какие объекты подсвечивать
+        как выделенные (MultiSelectTool и одиночный SelectTool)."""
+        self._selected_ids = set(items)
+        self.redraw()
+
+    def _is_selected(self, geom_type: str, obj_id: str) -> bool:
+        return (geom_type, obj_id) in self._selected_ids
 
     @property
     def width(self) -> int:
@@ -248,8 +282,13 @@ class MapCanvas:
             flat = [c for p in pts for c in p]
             color = f["attrs"].get("color") or DEFAULT_POLYGON_COLOR
             width = max(0.5, float(f["attrs"].get("stroke_width", 1.5) or 1.5))
-            self.widget.create_polygon(
+            item = self.widget.create_polygon(
                 *flat, outline=color, fill=color, stipple="gray25", width=width)
+            self._bind_double_click(item, "Polygon", f["attrs"].get("id", ""))
+            if self._is_selected("Polygon", f["attrs"].get("id", "")):
+                self.widget.create_polygon(
+                    *flat, outline=SELECTION_COLOR, fill="",
+                    width=SELECTION_WIDTH, dash=(6, 3))
             self._draw_label(f, f["geometry"][0])
 
         for f in self._features.get("Line", []):
@@ -259,7 +298,26 @@ class MapCanvas:
             flat = [c for p in pts for c in p]
             color = f["attrs"].get("color") or DEFAULT_LINE_COLOR
             width = max(0.5, float(f["attrs"].get("stroke_width", 1.5) or 1.5))
-            self.widget.create_line(*flat, fill=color, width=width)
+            item = self.widget.create_line(*flat, fill=color, width=width)
+            self._bind_double_click(item, "Line", f["attrs"].get("id", ""))
+            if self._is_selected("Line", f["attrs"].get("id", "")):
+                self.widget.create_line(*flat, fill=SELECTION_COLOR,
+                                         width=SELECTION_WIDTH, dash=(6, 3))
+            mid = f["geometry"][len(f["geometry"]) // 2]
+            self._draw_label(f, mid)
+
+        for f in self._features.get("Relation", []):
+            if not self._visible(f["attrs"]):
+                continue
+            pts = [self.map_to_screen(x, y) for x, y in f["geometry"]]
+            flat = [c for p in pts for c in p]
+            color = f["attrs"].get("color") or DEFAULT_RELATION_COLOR
+            width = max(0.5, float(f["attrs"].get("stroke_width", 1.5) or 1.5))
+            item = self.widget.create_line(*flat, fill=color, width=width)
+            self._bind_double_click(item, "Relation", f["attrs"].get("id", ""))
+            if self._is_selected("Relation", f["attrs"].get("id", "")):
+                self.widget.create_line(*flat, fill=SELECTION_COLOR,
+                                         width=SELECTION_WIDTH, dash=(6, 3))
             mid = f["geometry"][len(f["geometry"]) // 2]
             self._draw_label(f, mid)
 
@@ -270,9 +328,49 @@ class MapCanvas:
             px, py = self.map_to_screen(x, y)
             r = 4
             color = f["attrs"].get("color") or DEFAULT_POINT_COLOR
-            self.widget.create_oval(
-                px - r, py - r, px + r, py + r, fill=color, outline="white")
+            selected = self._is_selected("Point", f["attrs"].get("id", ""))
+            rest_outline = SELECTION_COLOR if selected else "white"
+            rest_width = SELECTION_WIDTH if selected else 1
+            item = self.widget.create_oval(
+                px - r, py - r, px + r, py + r,
+                fill=color, outline=rest_outline, width=rest_width)
+            self._bind_point_hover(item, px, py, r, rest_outline, rest_width)
+            self._bind_double_click(item, "Point", f["attrs"].get("id", ""))
             self._draw_label(f, (x, y))
+
+    def _bind_double_click(self, item, geom_type: str, obj_id: str):
+        """Двойной клик по фиче — открыть панель атрибутов, независимо от
+        того, какой инструмент сейчас активен (tag_bind на самом элементе,
+        а не <Double-Button-1> на виджете — иначе конфликтовало бы с
+        LineTool/PolygonTool, которые тем же двойным кликом завершают
+        рисование, см. _MultiPointTool.activate)."""
+        self.widget.tag_bind(
+            item, "<Double-Button-1>",
+            lambda e: self.feature_double_clicked.emit(geom_type, obj_id))
+
+    def _bind_point_hover(self, item, px: float, py: float, r: int,
+                           rest_outline: str = "white", rest_width: int = 1):
+        """Подсветка точки под курсором — через tag_bind на самом
+        canvas-элементе, а не через <Motion> на виджете: Motion уже занят
+        активным инструментом (tools.Tool._bind перезаписывает биндинг на
+        widget при переключении), а tag_bind на <Enter>/<Leave> Tk
+        диспетчеризует независимо от них, для любого активного
+        инструмента. rest_outline/rest_width — вид точки, когда курсор
+        НЕ наведён (обычно белая обводка 1px, но для выделенной точки —
+        подсветка выделения, чтобы Leave не затирал её белым)."""
+        hover_r = r + 3
+
+        def on_enter(event):
+            self.widget.coords(item, px - hover_r, py - hover_r,
+                                px + hover_r, py + hover_r)
+            self.widget.itemconfig(item, outline=POINT_HOVER_COLOR, width=2)
+
+        def on_leave(event):
+            self.widget.coords(item, px - r, py - r, px + r, py + r)
+            self.widget.itemconfig(item, outline=rest_outline, width=rest_width)
+
+        self.widget.tag_bind(item, "<Enter>", on_enter)
+        self.widget.tag_bind(item, "<Leave>", on_leave)
 
     def _draw_label(self, feature: dict, anchor_point):
         obj_id = feature["attrs"].get("id", "")

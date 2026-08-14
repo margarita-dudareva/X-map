@@ -1,7 +1,8 @@
 import tkinter
+from tkinter import ttk
 import unittest
 
-from ui.tk_toolbar import Toolbar, TOOL_DEFS, NON_CHECKABLE
+from ui.tk_toolbar import Toolbar, TOOL_DEFS, NON_CHECKABLE, ROW_BREAK
 
 
 class TkTestCase(unittest.TestCase):
@@ -24,9 +25,22 @@ class TestToolbar(TkTestCase):
 
     def test_creates_var_for_every_checkable_tool(self):
         tb = Toolbar(self.root)
-        expected = {name for item in TOOL_DEFS if item and item[0] not in NON_CHECKABLE
-                    for name in [item[0]]}
+        expected = {item[0] for item in TOOL_DEFS
+                    if item not in (None, ROW_BREAK) and item[0] not in NON_CHECKABLE}
         self.assertEqual(set(tb._vars.keys()), expected)
+
+    def test_builds_multiple_rows(self):
+        """Кнопок стало больше, чем влезает в одну строку — TOOL_DEFS
+        содержит ROW_BREAK, тулбар должен реально разложить их по
+        нескольким дочерним Frame, а не в один общий ряд."""
+        tb = Toolbar(self.root)
+        rows = [w for w in tb.frame.winfo_children()
+                if isinstance(w, ttk.Frame)]
+        self.assertEqual(len(rows), TOOL_DEFS.count(ROW_BREAK) + 1)
+        # каждая кнопка/разделитель должны лежать в одной из строк, не
+        # прямо в общем frame (ROW_BREAK сам виджет не создаёт)
+        widgets_in_rows = sum(len(row.winfo_children()) for row in rows)
+        self.assertEqual(widgets_in_rows, len(TOOL_DEFS) - TOOL_DEFS.count(ROW_BREAK))
 
     def test_home_has_no_checkbox_var(self):
         tb = Toolbar(self.root)

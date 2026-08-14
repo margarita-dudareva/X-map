@@ -11,7 +11,7 @@ subprocess (мост: `app/components_bridge.py`).
 | `georef_tool/` | 13.2 — аффинная привязка пиксели → EPSG:3857 |
 | `floor_linker/` | 13.3 — межэтажное связывание лифтов/лестниц |
 
-## Запуск приложения
+ ## Запуск приложения
 
 Приложение (`app/main.py` → `app/ui/tk_app.py`) — чистый Python 3.12 на
 Tkinter, QGIS больше не нужен (раньше требовал Python, встроенный в QGIS —

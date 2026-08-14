@@ -8,14 +8,24 @@
 from __future__ import annotations
 
 SCHEMAS = {
-    "Point":   ["id", "floor", "name", "type", "color"],
-    "Line":    ["id", "floor", "name", "type", "width", "color", "stroke_width"],
-    "Polygon": ["id", "floor", "name", "type", "area", "color", "stroke_width"],
+    "Point":    ["id", "floor", "name", "type", "color"],
+    "Line":     ["id", "floor", "name", "type", "width", "color", "stroke_width"],
+    "Polygon":  ["id", "floor", "name", "type", "area", "color", "stroke_width"],
+    # Связь (3.2.5): направленная линия между двумя точками. geometry —
+    # [(x, y), (x, y)] координаты from/to, снятые в момент создания (как у
+    # Line) — при перемещении исходной точки стрелка сама не переезжает.
+    # bidirectional — можно ли пройти в обе стороны или только from -> to.
+    # По умолчанию True (двунаправленный путь) — большинство связей между
+    # помещениями проходимы в обе стороны, однонаправленные — исключение,
+    # которое включают вручную.
+    "Relation": ["id", "floor", "from", "to", "bidirectional",
+                 "name", "type", "color", "stroke_width"],
 }
 
 _DEFAULTS = {
     "id": "", "floor": 1, "name": "", "type": "", "color": "",
     "width": 0.0, "stroke_width": 1.5, "area": 0.0,
+    "from": "", "to": "", "bidirectional": True,
 }
 
 

@@ -32,6 +32,13 @@ class TestFeatureToGeoJSON(unittest.TestCase):
         self.assertEqual(gj["geometry"]["type"], "LineString")
         self.assertEqual(len(gj["geometry"]["coordinates"]), 2)
 
+    def test_relation_type_is_linestring(self):
+        feature = {"geometry": [(0, 0), (100, 100)],
+                   "attrs": {"id": "R-001", "from": "P-001", "to": "P-002"}}
+        gj = feature_to_geojson("Relation", feature)
+        self.assertEqual(gj["geometry"]["type"], "LineString")
+        self.assertEqual(gj["properties"]["from"], "P-001")
+
     def test_polygon_wraps_single_ring(self):
         feature = {"geometry": [(0, 0), (10, 0), (10, 10)],
                    "attrs": {"id": "O-001"}}
@@ -63,6 +70,34 @@ class TestSaveLoadRoundTrip(unittest.TestCase):
 
     def test_load_missing_file_returns_none(self):
         self.assertIsNone(load_geojson_file("/nonexistent/path.geojson"))
+
+
+class TestRelationRoundTrip(unittest.TestCase):
+    """Line и Relation (3.2.5) сериализуются в один и тот же GeoJSON-тип
+    (LineString) — parse_features должен различать их обратно по наличию
+    from/to в properties, а не путать со случайной обычной линией."""
+
+    def test_linestring_with_from_to_parses_as_relation(self):
+        features = [{"geometry": [(0.0, 0.0), (100.0, 0.0)],
+                     "attrs": {"id": "R-001", "from": "P-001", "to": "P-002"}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "relations.geojson")
+            save_geojson("Relation", features, path, name="relations")
+            parsed = parse_features(load_geojson_file(path))
+        self.assertEqual(len(parsed), 1)
+        geom_type, geometry, props = parsed[0]
+        self.assertEqual(geom_type, "Relation")
+        self.assertEqual(props["from"], "P-001")
+        self.assertEqual(props["to"], "P-002")
+
+    def test_plain_linestring_without_from_to_stays_line(self):
+        features = [{"geometry": [(0.0, 0.0), (100.0, 0.0)],
+                     "attrs": {"id": "L-001"}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "lines.geojson")
+            save_geojson("Line", features, path, name="lines")
+            parsed = parse_features(load_geojson_file(path))
+        self.assertEqual(parsed[0][0], "Line")
 
 
 class TestParseFeaturesSkipsEmptyGeometry(unittest.TestCase):

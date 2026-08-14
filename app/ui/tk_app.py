@@ -19,7 +19,8 @@ from .tk_snapping import SnappingManager
 from mapview.tk_canvas import MapCanvas
 from .tk_tools import (
     PanTool, ZoomClickTool, PointTool, LineTool, PolygonTool,
-    SelectTool, DeleteTool, EditGeomTool,
+    CircleTool, OvalTool, SquareTool, RelationTool,
+    SelectTool, MultiSelectTool, DeleteTool, EditGeomTool, MoveTool, TransformTool,
 )
 from .tk_image_overlay import ImageOverlayManager
 from .tk_left_panel import LeftPanel
@@ -107,10 +108,16 @@ class MainWindow:
         # ── левая панель <-> obj_mgr/canvas ──────────────────────────────
         self.left_panel.item_clicked.connect(self._on_left_panel_item_clicked)
         self.left_panel.floor_visibility.connect(self._on_floor_visibility)
+        self.canvas.feature_double_clicked.connect(self._on_feature_double_clicked)
 
         # ── панель атрибутов -> obj_mgr / оверлей ─────────────────────────
         self.attrs_panel.attrs_saved.connect(self._on_attrs_saved)
+        self.attrs_panel.delete_requested.connect(self._on_attrs_delete_requested)
+        self.attrs_panel.multi_attrs_saved.connect(self._on_multi_attrs_saved)
+        self.attrs_panel.multi_delete_requested.connect(self._on_multi_delete_requested)
+        self.attrs_panel.merge_requested.connect(self._on_merge_requested)
         self._selected_geom_type = "Point"
+        self._selection = []  # [(geom_type, obj_id), ...] — MultiSelectTool
 
         # ── проект ────────────────────────────────────────────────────────
         self.proj_mgr = ProjectManager(
@@ -122,7 +129,18 @@ class MainWindow:
 
         self._build_menu()
 
-        self.root.bind("<Control-z>", lambda e: self._undo())
+        # bind_all — а не bind(root, ...) — чтобы срабатывало независимо
+        # от того, какой виджет сейчас в фокусе (Entry в панели
+        # атрибутов, Treeview в списке слева и т.п.), а не только когда
+        # фокус на самом root/canvas.
+        self.root.bind_all("<Control-z>", lambda e: self._undo())
+        self.root.bind_all("<Command-z>", lambda e: self._undo())
+        # На macOS/Aqua физическое ⌘Z для виджетов с нативной подложкой
+        # (ttk.Entry/Spinbox/Treeview — как раз панель атрибутов и левая
+        # панель) Cocoa перехватывает раньше, чем событие доходит до
+        # <Command-z> — Tk/Aqua для этого сам транслирует ⌘Z в виртуальное
+        # событие <<Undo>>, независимо от фокуса; ловим и его.
+        self.root.bind_all("<<Undo>>", lambda e: self._undo())
         self.toolbar.activate("pan")
 
     # ─── инструменты ─────────────────────────────────────────────────────
@@ -136,9 +154,17 @@ class MainWindow:
         tool_point = PointTool(self.canvas, snap_fn=self._snap_fn)
         tool_line = LineTool(self.canvas, snap_fn=self._snap_fn)
         tool_polygon = PolygonTool(self.canvas, snap_fn=self._snap_fn)
+        tool_circle = CircleTool(self.canvas, snap_fn=self._snap_fn)
+        tool_oval = OvalTool(self.canvas, snap_fn=self._snap_fn)
+        tool_square = SquareTool(self.canvas, snap_fn=self._snap_fn)
+        tool_relation = RelationTool(self.canvas, self.store)
         tool_select = SelectTool(self.canvas, self.store)
+        tool_multiselect = MultiSelectTool(
+            self.canvas, self.store, get_selection=lambda: self._selection)
         tool_delete = DeleteTool(self.canvas, self.store)
         tool_edit_geom = EditGeomTool(self.canvas, self.store, snap_fn=self._snap_fn)
+        tool_move = MoveTool(self.canvas, self.store)
+        tool_transform = TransformTool(self.canvas, self.store)
 
         tool_point.point_created.connect(
             lambda x, y: self.obj_mgr.create_point(x, y))
@@ -146,24 +172,48 @@ class MainWindow:
             lambda pts: self.obj_mgr.create_line(pts))
         tool_polygon.polygon_created.connect(
             lambda pts: self.obj_mgr.create_polygon(pts))
+        tool_circle.polygon_created.connect(
+            lambda pts: self.obj_mgr.create_polygon(pts))
+        tool_oval.polygon_created.connect(
+            lambda pts: self.obj_mgr.create_polygon(pts))
+        tool_square.polygon_created.connect(
+            lambda pts: self.obj_mgr.create_polygon(pts))
+        tool_relation.relation_created.connect(
+            lambda from_id, to_id: self.obj_mgr.create_relation(from_id, to_id))
         tool_delete.object_deleted.connect(
             lambda obj_id, gt: self.obj_mgr.delete(obj_id, gt))
         tool_select.object_selected.connect(self._on_object_selected)
+        tool_multiselect.selection_changed.connect(self._on_selection_changed)
         tool_edit_geom.geom_changed.connect(
             lambda obj_id, gt, geom: (
                 self._refresh_canvas(),
                 self.status.show(f"Геометрия {obj_id} изменена")))
+        tool_move.geom_changed.connect(
+            lambda obj_id, gt, geom: (
+                self._refresh_canvas(),
+                self.status.show(f"{obj_id} перемещён")))
+        tool_transform.geom_changed.connect(
+            lambda obj_id, gt, geom: (
+                self._refresh_canvas(),
+                self.status.show(f"{obj_id} преобразован")))
 
         self.tools = {
             "pan": PanTool(self.canvas),
             "zoom_in": ZoomClickTool(self.canvas, zoom_in=True),
             "zoom_out": ZoomClickTool(self.canvas, zoom_in=False),
             "select": tool_select,
+            "multiselect": tool_multiselect,
             "point": tool_point,
             "line": tool_line,
             "polygon": tool_polygon,
+            "circle": tool_circle,
+            "oval": tool_oval,
+            "square": tool_square,
+            "relation": tool_relation,
             "delete": tool_delete,
             "edit_geom": tool_edit_geom,
+            "move": tool_move,
+            "transform": tool_transform,
             "overlay": self.overlay_mgr.tool,
         }
         self._current_tool = None
@@ -181,6 +231,16 @@ class MainWindow:
             self._current_tool.deactivate()
         self._current_tool = self.tools[name]
         self._current_tool.activate()
+        # Клик по кнопке на тулбаре сам забирает клавиатурный фокус на
+        # кнопку — часть инструментов (PointTool, DeleteTool и т.п.) сама
+        # фокус на канвас не берёт, полагаясь на автофокус по <Enter>
+        # (tk_canvas.py) при наведении мыши. Если мышь уже была над картой
+        # и заново не "заходила" туда, <Enter> не срабатывает — фокус
+        # остаётся на кнопке тулбара, и Ctrl/Cmd+Z (bind_all) физически
+        # некому доставить. Явно возвращаем фокус на канвас при каждом
+        # переключении инструмента, а не только там, где отдельные тулы
+        # сами об этом вспоминают.
+        self.canvas.widget.focus_set()
 
     # ─── obj_mgr <-> UI ──────────────────────────────────────────────────
 
@@ -195,6 +255,7 @@ class MainWindow:
             "Point": self.store.get_all("Point"),
             "Line": self.store.get_all("Line"),
             "Polygon": self.store.get_all("Polygon"),
+            "Relation": self.store.get_all("Relation"),
         })
 
     def _on_project_loaded(self):
@@ -210,7 +271,7 @@ class MainWindow:
         for feature in self.store.get_all("Point"):
             xs.append(feature["geometry"][0])
             ys.append(feature["geometry"][1])
-        for geom_type in ("Line", "Polygon"):
+        for geom_type in ("Line", "Polygon", "Relation"):
             for feature in self.store.get_all(geom_type):
                 for x, y in feature["geometry"]:
                     xs.append(x)
@@ -237,6 +298,7 @@ class MainWindow:
         self.status.show(f"Удалён {obj_id}. Ctrl+Z — отменить")
 
     def _on_object_updated(self, obj_id, geom_type, attrs):
+        self.left_panel.move_item_floor(obj_id, attrs["floor"])
         self._refresh_canvas()
         self.status.show(f"Сохранено: {obj_id}")
 
@@ -246,9 +308,68 @@ class MainWindow:
 
     def _on_object_selected(self, obj_id, geom_type, attrs):
         self._selected_geom_type = geom_type
+        self._selection = [(geom_type, obj_id)]
+        self.canvas.set_selection(self._selection)
         self.attrs_panel.load_object(obj_id, geom_type, attrs)
         self.left_panel.select_item(obj_id)
         self.status.show(f"Выбран: {obj_id}", timeout_ms=3000)
+
+    def _on_selection_changed(self, items):
+        """MultiSelectTool: рамка/по типу/все — items = [(geom_type, obj_id), ...].
+        Один объект — обычная одиночная логика (та же, что у SelectTool);
+        несколько — панель атрибутов переключается в режим массового
+        редактирования (см. AttrsPanel.load_multi)."""
+        self._selection = list(items)
+        self.canvas.set_selection(self._selection)
+        if not items:
+            self.attrs_panel.clear()
+            return
+        if len(items) == 1:
+            geom_type, obj_id = items[0]
+            feature = self.store.find(geom_type, obj_id)
+            if feature is None:
+                self.attrs_panel.clear()
+                return
+            self._on_object_selected(obj_id, geom_type, dict(feature["attrs"]))
+            return
+        loaded = []
+        for geom_type, obj_id in items:
+            feature = self.store.find(geom_type, obj_id)
+            if feature is not None:
+                loaded.append((obj_id, geom_type, dict(feature["attrs"])))
+        self.attrs_panel.load_multi(loaded)
+        self.status.show(f"Выделено объектов: {len(loaded)}", timeout_ms=3000)
+
+    def _on_multi_attrs_saved(self, items, attrs):
+        # obj_mgr.save_attrs эмитит object_updated на каждый объект — этого
+        # достаточно, чтобы left_panel/канвас обновились сами (см.
+        # _on_object_updated); тут только финальное сообщение поверх.
+        for obj_id, geom_type in items:
+            self.obj_mgr.save_attrs(obj_id, geom_type, attrs)
+        self.status.show(f"Изменено объектов: {len(items)}")
+
+    def _on_multi_delete_requested(self, items):
+        for obj_id, geom_type in items:
+            self.obj_mgr.delete(obj_id, geom_type)
+        self._selection = []
+        self.canvas.set_selection([])
+        self.attrs_panel.clear()
+        self.status.show(f"Удалено объектов: {len(items)}")
+
+    def _on_merge_requested(self, items):
+        # obj_mgr.merge() сам удаляет исходные и создаёт новый объект —
+        # object_deleted/object_created на каждый шаг уже обновляют
+        # left_panel/канвас (см. _on_object_deleted/_on_object_created).
+        new_id = self.obj_mgr.merge(items)
+        self._selection = []
+        self.canvas.set_selection([])
+        self.attrs_panel.clear()
+        if new_id is None:
+            self.status.show(
+                "Не удалось объединить — нужно 2+ объектов одного типа "
+                "(линия или полигон)")
+        else:
+            self.status.show(f"Объединено в {new_id}")
 
     def _on_left_panel_item_clicked(self, obj_id: str):
         if obj_id == self.overlay_mgr.OBJ_ID:
@@ -266,6 +387,16 @@ class MainWindow:
             [feature["geometry"]] if obj["geom_type"] == "Point"
             else feature["geometry"]))
         self.canvas.set_view(cx, cy, meters_per_pixel=self.canvas.meters_per_pixel)
+
+    def _on_feature_double_clicked(self, geom_type: str, obj_id: str):
+        """Двойной клик по объекту на карте — открыть панель атрибутов вне
+        зависимости от активного инструмента (не только когда включён
+        "Выбор"). Объект уже виден на экране — в отличие от клика в левой
+        панели, центрировать карту незачем."""
+        feature = self.store.find(geom_type, obj_id)
+        if feature is None:
+            return
+        self._on_object_selected(obj_id, geom_type, dict(feature["attrs"]))
 
     def _select_overlay(self):
         item = self.overlay_mgr.item
@@ -306,7 +437,17 @@ class MainWindow:
         if self._selected_geom_type == "Image":
             self.overlay_mgr.save_attrs(attrs)
             return
+        new_id = attrs.get("id", obj_id)
+        if new_id and new_id != obj_id:
+            self.left_panel.rename_item(obj_id, new_id, self._selected_geom_type)
         self.obj_mgr.save_attrs(obj_id, self._selected_geom_type, attrs)
+
+    def _on_attrs_delete_requested(self, obj_id: str):
+        if self._selected_geom_type == "Image":
+            self.overlay_mgr.remove()
+        else:
+            self.obj_mgr.delete(obj_id, self._selected_geom_type)
+        self.attrs_panel.clear()
 
     def _on_overlay_added(self):
         item = self.overlay_mgr.item

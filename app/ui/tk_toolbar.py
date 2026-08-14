@@ -5,6 +5,8 @@ from tkinter import ttk
 
 from core.events import Signal
 
+ROW_BREAK = "ROW_BREAK"  # начать новую строку тулбара — всё не влезает в одну
+
 TOOL_DEFS = [
     ("pan",      "✋ Перемещение"),
     ("zoom_in",  "🔍+ Приблизить"),
@@ -12,11 +14,20 @@ TOOL_DEFS = [
     ("home",     "🏠 По умолчанию"),
     None,
     ("select",   "↖ Выбор"),
+    ("multiselect", "⬚ Мультивыбор"),
     ("point",    "📍 Точка"),
     ("line",     "〰 Линия"),
     ("polygon",  "⬡ Полигон"),
+    ROW_BREAK,
+    ("circle",   "⭕ Круг"),
+    ("oval",     "🥚 Овал"),
+    ("square",   "⬜ Квадрат"),
+    ("relation", "➜ Связь"),
+    None,
     ("delete",   "🗑 Удалить"),
     ("edit_geom", "✏ Вершины"),
+    ("move",     "✥ Двигать"),
+    ("transform", "⤢ Масштаб/поворот"),
 ]
 # Оверлея на тулбаре больше нет: изображение накладывается через
 # "Файл -> Наложить изображение...", а редактируется (передвинуть/
@@ -35,24 +46,33 @@ class Toolbar:
         self._build_ui()
 
     def _build_ui(self):
+        row = self._new_row()
         for item in TOOL_DEFS:
+            if item == ROW_BREAK:
+                row = self._new_row()
+                continue
             if item is None:
-                ttk.Separator(self.frame, orient="vertical").pack(
+                ttk.Separator(row, orient="vertical").pack(
                     side="left", fill="y", padx=4, pady=2)
                 continue
             name, label = item
             if name in NON_CHECKABLE:
-                btn = ttk.Button(self.frame, text=label,
+                btn = ttk.Button(row, text=label,
                                   command=lambda n=name: self.tool_changed.emit(n))
             else:
                 var = tkinter.BooleanVar(value=False)
                 btn = ttk.Checkbutton(
-                    self.frame, text=label, style="Toolbutton",
+                    row, text=label, style="Toolbutton",
                     variable=var, command=lambda n=name: self.activate(n))
                 self._vars[name] = var
             btn.pack(side="left", padx=1, pady=2)
 
         self.activate("pan")
+
+    def _new_row(self):
+        row = ttk.Frame(self.frame)
+        row.pack(side="top", fill="x")
+        return row
 
     def activate(self, name: str):
         """Делает инструмент активным (снимает чекбоксы остальных) и

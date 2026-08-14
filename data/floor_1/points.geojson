@@ -109,6 +109,74 @@
           55.755839896457125
         ]
       }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "P-010",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "color": ""
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          37.43667335213657,
+          55.81410239336019
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "P-011",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "color": ""
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          37.43675819461263,
+          55.81482767096258
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "P-012",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "color": ""
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          37.43946709366974,
+          55.81509326219638
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "P-013",
+        "floor": 1,
+        "name": "",
+        "type": "",
+        "color": ""
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          37.438685330854604,
+          55.81422157135908
+        ]
+      }
     }
   ]
 }

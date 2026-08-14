@@ -219,7 +219,8 @@ class ProjectManager:
         candidates = []
         for floor in floors:
             for geom_type, name in (("Point", "points"), ("Line", "lines"),
-                                     ("Polygon", "polygons")):
+                                     ("Polygon", "polygons"),
+                                     ("Relation", "relations")):
                 count = sum(1 for f in self.obj_mgr.store.get_all(geom_type)
                             if f["attrs"].get("floor") == floor)
                 if count:
