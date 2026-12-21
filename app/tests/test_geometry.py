@@ -115,6 +115,21 @@ class TestCentroid(unittest.TestCase):
         with self.assertRaises(ValueError):
             centroid("Blob", [(0, 0)])
 
+    def test_circle_centroid_precise_at_realistic_epsg3857_coords(self):
+        """Регрессия: формула шнурков в СЫРЫХ координатах EPSG:3857
+        (порядок 10^6-10^7) вычитает два огромных близких по величине
+        произведения x*y — для круга/овала из 64 близких вершин
+        (circle_to_polygon) это катастрофическая потеря точности:
+        центроид уезжал от самой фигуры на сотни километров, из-за чего
+        клик по такому объекту в левой панели уводил карту в случайную
+        точку планеты (и оттуда не получалось нормально зумиться —
+        подгружались тайлы для места, где нет данных)."""
+        cx0, cy0 = 4175000.0, 7510000.0
+        circle = circle_to_polygon((cx0, cy0), 0.05, 64)  # 5-сантиметровый круг
+        cx, cy = centroid("Polygon", circle)
+        self.assertAlmostEqual(cx, cx0, places=6)
+        self.assertAlmostEqual(cy, cy0, places=6)
+
 
 class TestVertexOps(unittest.TestCase):
     def test_move_vertex_does_not_mutate_original(self):

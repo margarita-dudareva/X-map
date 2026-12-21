@@ -62,6 +62,11 @@ class MapCanvas:
         self.meters_per_pixel = native_mupp(15)
         self.feature_double_clicked = Signal()  # geom_type, obj_id
         self._features = {"Point": [], "Line": [], "Polygon": [], "Relation": []}
+        # Заливка полигонов. stipple на macOS не поддерживается — заливка
+        # получается сплошной и закрывает всё под собой; редактору плана,
+        # где под объектами лежит подложка, нужен только контур.
+        self.polygon_fill = True
+        self.show_labels = True  # подписи id у объектов
         self._hidden_floors = set()
         self._selected_ids = set()  # {(geom_type, obj_id), ...} — подсветка выделения
         self._tile_images = []  # держим ссылки, иначе Tk соберёт PhotoImage
@@ -282,8 +287,13 @@ class MapCanvas:
             flat = [c for p in pts for c in p]
             color = f["attrs"].get("color") or DEFAULT_POLYGON_COLOR
             width = max(0.5, float(f["attrs"].get("stroke_width", 1.5) or 1.5))
-            item = self.widget.create_polygon(
-                *flat, outline=color, fill=color, stipple="gray25", width=width)
+            if self.polygon_fill:
+                item = self.widget.create_polygon(
+                    *flat, outline=color, fill=color, stipple="gray25",
+                    width=width)
+            else:
+                item = self.widget.create_polygon(
+                    *flat, outline=color, fill="", width=width)
             self._bind_double_click(item, "Polygon", f["attrs"].get("id", ""))
             if self._is_selected("Polygon", f["attrs"].get("id", "")):
                 self.widget.create_polygon(
@@ -373,6 +383,8 @@ class MapCanvas:
         self.widget.tag_bind(item, "<Leave>", on_leave)
 
     def _draw_label(self, feature: dict, anchor_point):
+        if not self.show_labels:
+            return
         obj_id = feature["attrs"].get("id", "")
         if not obj_id:
             return

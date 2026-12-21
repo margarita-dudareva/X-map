@@ -338,5 +338,61 @@ class TestMergeButton(TkTestCase):
         self.assertEqual(received, [])
 
 
+class TestDuplicateButton(TkTestCase):
+    """Кнопка «Дублировать» — доступна для одного объекта и для
+    мультивыбора (в отличие от «Объединить», которой нужно 2+ одного
+    типа); что именно можно продублировать (Point/Line/Polygon, но не
+    Relation/Image) решает ObjectManager.copy_to_clipboard, не панель."""
+
+    def test_enabled_for_single_object(self):
+        panel = AttrsPanel(self.root)
+        panel.load_object("P-001", "Point", {"id": "P-001", "floor": 1})
+        self.assertEqual(str(panel.btn_duplicate["state"]), "normal")
+
+    def test_enabled_for_multi_selection(self):
+        panel = AttrsPanel(self.root)
+        panel.load_multi([
+            ("P-001", "Point", {"id": "P-001", "floor": 1}),
+            ("P-002", "Point", {"id": "P-002", "floor": 1}),
+        ])
+        self.assertEqual(str(panel.btn_duplicate["state"]), "normal")
+
+    def test_disabled_on_placeholder(self):
+        panel = AttrsPanel(self.root)
+        self.assertEqual(str(panel.btn_duplicate["state"]), "disabled")
+
+    def test_disabled_after_clear(self):
+        panel = AttrsPanel(self.root)
+        panel.load_object("P-001", "Point", {"id": "P-001", "floor": 1})
+        panel.clear()
+        self.assertEqual(str(panel.btn_duplicate["state"]), "disabled")
+
+    def test_duplicate_emits_single_object_as_list(self):
+        panel = AttrsPanel(self.root)
+        panel.load_object("P-001", "Point", {"id": "P-001", "floor": 1})
+        received = []
+        panel.duplicate_requested.connect(lambda items: received.append(items))
+        panel._on_duplicate()
+        self.assertEqual(received, [[("P-001", "Point")]])
+
+    def test_duplicate_emits_multi_selection(self):
+        panel = AttrsPanel(self.root)
+        panel.load_multi([
+            ("P-001", "Point", {"id": "P-001", "floor": 1}),
+            ("O-001", "Polygon", {"id": "O-001", "floor": 1}),
+        ])
+        received = []
+        panel.duplicate_requested.connect(lambda items: received.append(items))
+        panel._on_duplicate()
+        self.assertEqual(received, [[("P-001", "Point"), ("O-001", "Polygon")]])
+
+    def test_duplicate_without_loaded_object_is_noop(self):
+        panel = AttrsPanel(self.root)
+        received = []
+        panel.duplicate_requested.connect(lambda items: received.append(items))
+        panel._on_duplicate()
+        self.assertEqual(received, [])
+
+
 if __name__ == "__main__":
     unittest.main()

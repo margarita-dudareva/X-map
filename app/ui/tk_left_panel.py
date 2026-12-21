@@ -23,11 +23,14 @@ class LeftPanel:
         self.file_open_requested = Signal()   # path
         self.file_remove_requested = Signal()  # path
         self.file_delete_requested = Signal()  # path
+        self.search_requested = Signal()      # query
+        self.duplicate_requested = Signal()   # obj_id
 
         self._floor_nodes = {}   # floor -> tree item id
         self._obj_nodes = {}     # obj_id -> tree item id
         self._hidden_floors = set()
         self._file_paths = []    # индекс listbox -> путь
+        self._suppress_item_clicked = False  # см. select_item()
 
         self._build_ui()
 
@@ -36,6 +39,15 @@ class LeftPanel:
         header.pack(fill="x", padx=4, pady=(4, 0))
         ttk.Label(header, text="Объекты", font=("", 10, "bold")).pack(side="left")
         ttk.Button(header, text="Показать все", command=self._show_all).pack(side="right")
+
+        search_row = ttk.Frame(self.frame)
+        search_row.pack(fill="x", padx=4, pady=(4, 0))
+        self.search_var = tkinter.StringVar()
+        self.search_entry = ttk.Entry(search_row, textvariable=self.search_var)
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_entry.bind("<Return>", lambda e: self._on_search())
+        ttk.Button(search_row, text="🔍", width=3, command=self._on_search).pack(
+            side="left", padx=(4, 0))
 
         self.tree = ttk.Treeview(self.frame, show="tree", selectmode="browse")
         self.tree.pack(fill="both", expand=True, padx=4, pady=4)
@@ -132,6 +144,17 @@ class LeftPanel:
         self.tree.move(node, new_parent, "end")
 
     def select_item(self, obj_id: str):
+        """Программно подсвечивает строку — вызывается ПОСЛЕ того, как
+        выбор уже произошёл где-то ещё (клик по карте, поиск,
+        дублирование и т.п.), просто чтобы синхронизировать список.
+        selection_set() сам по себе генерирует <<TreeviewSelect>> (это
+        внутреннее поведение Treeview, не наша логика) — без подавления
+        это заново эмитило бы item_clicked, а обработчик наверху
+        (tk_app._on_left_panel_item_clicked) среди прочего центрирует
+        карту на объекте: получалось, что ЛЮБОЙ выбор объекта (даже клик
+        прямо по нему на карте) через долю секунды сам дёргал камеру —
+        то самое "при выборе объекта он открывается близко", хотя
+        видимого клика по левой панели не было."""
         node = self._obj_nodes.get(obj_id)
         if node is None:
             return
@@ -142,8 +165,17 @@ class LeftPanel:
             # Tk генерирует <<TreeviewSelect>> заново -> бесконечный цикл
             # (реально воспроизведено через оверлей в левой панели).
             return
+        self._suppress_item_clicked = True
         self.tree.selection_set(node)
         self.tree.see(node)
+        # <<TreeviewSelect>>, который сгенерировал selection_set(), у Tk
+        # уходит в очередь ("tail"), а не срабатывает синхронно тут же —
+        # снимаем подавление только после того, как Tk эту очередь
+        # обработает, иначе флаг сбросится раньше, чем событие долетит.
+        self.tree.after_idle(self._clear_suppress_item_clicked)
+
+    def _clear_suppress_item_clicked(self):
+        self._suppress_item_clicked = False
 
     def clear(self):
         for node in list(self._floor_nodes.values()):
@@ -161,6 +193,8 @@ class LeftPanel:
         self.count_label.config(text=f"{len(self._obj_nodes)} объектов")
 
     def _on_select(self, event):
+        if self._suppress_item_clicked:
+            return
         selection = self.tree.selection()
         if not selection:
             return
@@ -185,8 +219,15 @@ class LeftPanel:
 
     def _on_tree_right_click(self, event):
         node = self.tree.identify_row(event.y)
-        if not node or "floor" not in self.tree.item(node, "tags"):
+        if not node:
             return
+        tags = self.tree.item(node, "tags")
+        if "floor" in tags:
+            self._show_floor_menu(node, event)
+        elif "object" in tags:
+            self._show_object_menu(node, event)
+
+    def _show_floor_menu(self, node, event):
         floor = next((f for f, n in self._floor_nodes.items() if n == node), None)
         if floor is None:
             return
@@ -199,6 +240,17 @@ class LeftPanel:
                               command=lambda: self._toggle_floor(floor, False))
         menu.tk_popup(event.x_root, event.y_root)
 
+    def _show_object_menu(self, node, event):
+        menu = tkinter.Menu(self.tree, tearoff=0)
+        menu.add_command(label="🗐 Дублировать",
+                          command=lambda: self._emit_duplicate(node))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _emit_duplicate(self, node):
+        values = self.tree.item(node, "values")
+        if values:
+            self.duplicate_requested.emit(values[0])
+
     def _toggle_floor(self, floor: int, visible: bool):
         if visible:
             self._hidden_floors.discard(floor)
@@ -210,6 +262,11 @@ class LeftPanel:
         for floor in list(self._hidden_floors):
             self._hidden_floors.discard(floor)
             self.floor_visibility.emit(floor, True)
+
+    def _on_search(self):
+        query = self.search_var.get()
+        if query.strip():
+            self.search_requested.emit(query)
 
     # ─── файлы ───────────────────────────────────────────────────────────
 

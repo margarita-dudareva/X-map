@@ -9,10 +9,13 @@ tk_toolbar (UI), tk_project_manager (открытие/сохранение).
 входа его не трогает и не заменяет, пока не будет явно решено переключить
 run_macos.sh/run_windows.bat сюда (Этап 5 плана).
 """
+import time
 import tkinter
 from tkinter import ttk
 
 from core.feature_store import FeatureStore
+from core.plan_session import PlanSession
+from .tk_hotkeys import hotkey_action
 from .tk_undo import UndoManager
 from .tk_object_manager import ObjectManager
 from .tk_snapping import SnappingManager
@@ -27,31 +30,19 @@ from .tk_left_panel import LeftPanel
 from .tk_attrs_panel import AttrsPanel
 from .tk_toolbar import Toolbar
 from .tk_project_manager import ProjectManager
+from .tk_plan_editor import PlanEditor
+from .tk_statusbar import StatusBar  # noqa: F401 — реэкспорт, раньше жил здесь
 from core.geometry import centroid
 
-
-class StatusBar:
-    """label.config(text=...) + автосброс через N мс — аналог
-    QStatusBar.showMessage(text, timeout)."""
-
-    def __init__(self, parent):
-        self.frame = ttk.Frame(parent)
-        self.label = ttk.Label(self.frame, text="Готово", anchor="w")
-        self.label.pack(side="left", fill="x", expand=True, padx=6)
-        self._after_id = None
-        self._root = parent
-
-    def show(self, text: str, timeout_ms: int = 4000):
-        self.label.config(text=text)
-        if self._after_id is not None:
-            self._root.after_cancel(self._after_id)
-            self._after_id = None
-        if timeout_ms:
-            self._after_id = self._root.after(timeout_ms, self._clear)
-
-    def _clear(self):
-        self.label.config(text="")
-        self._after_id = None
+# Случайный двойной клик по кнопке "Дублировать" (у ttk.Button нет
+# встроенной защиты от повторного клика, в отличие от _debounced —
+# у него окно всего в одно "событие", реальный двойной клик мышью
+# разделён десятками-сотнями миллисекунд реального времени, и after_idle
+# между ними уже успевает сработать) создавал ДВА объекта вместо одного —
+# один Ctrl+Z снимал только один из них, второй оставался, и выглядело
+# как "отмена не сработала". 400мс — с запасом больше типичного
+# межклик-интервала случайного двойного клика.
+DUPLICATE_CLICK_DEBOUNCE_SECONDS = 0.4
 
 
 class MainWindow:
@@ -63,6 +54,8 @@ class MainWindow:
         # ── layout: тулбар сверху, статусбар снизу, PanedWindow посередине
         self.toolbar = Toolbar(root)
         self.toolbar.frame.pack(side="top", fill="x")
+        self.toolbar.add_action_button("📐 Редактор плана", self.open_plan_editor)
+        self._plan_editor = None
 
         self.status = StatusBar(root)
         self.status.frame.pack(side="bottom", fill="x")
@@ -108,6 +101,8 @@ class MainWindow:
         # ── левая панель <-> obj_mgr/canvas ──────────────────────────────
         self.left_panel.item_clicked.connect(self._on_left_panel_item_clicked)
         self.left_panel.floor_visibility.connect(self._on_floor_visibility)
+        self.left_panel.search_requested.connect(self._on_search_requested)
+        self.left_panel.duplicate_requested.connect(self._on_duplicate_requested)
         self.canvas.feature_double_clicked.connect(self._on_feature_double_clicked)
 
         # ── панель атрибутов -> obj_mgr / оверлей ─────────────────────────
@@ -116,6 +111,7 @@ class MainWindow:
         self.attrs_panel.multi_attrs_saved.connect(self._on_multi_attrs_saved)
         self.attrs_panel.multi_delete_requested.connect(self._on_multi_delete_requested)
         self.attrs_panel.merge_requested.connect(self._on_merge_requested)
+        self.attrs_panel.duplicate_requested.connect(self._duplicate_items)
         self._selected_geom_type = "Point"
         self._selection = []  # [(geom_type, obj_id), ...] — MultiSelectTool
 
@@ -133,15 +129,64 @@ class MainWindow:
         # от того, какой виджет сейчас в фокусе (Entry в панели
         # атрибутов, Treeview в списке слева и т.п.), а не только когда
         # фокус на самом root/canvas.
-        self.root.bind_all("<Control-z>", lambda e: self._undo())
-        self.root.bind_all("<Command-z>", lambda e: self._undo())
-        # На macOS/Aqua физическое ⌘Z для виджетов с нативной подложкой
-        # (ttk.Entry/Spinbox/Treeview — как раз панель атрибутов и левая
-        # панель) Cocoa перехватывает раньше, чем событие доходит до
-        # <Command-z> — Tk/Aqua для этого сам транслирует ⌘Z в виртуальное
-        # событие <<Undo>>, независимо от фокуса; ловим и его.
-        self.root.bind_all("<<Undo>>", lambda e: self._undo())
+        #
+        # На каждое сочетание навешано ПО ТРИ биндинга: <Control-x>,
+        # <Command-x> и виртуальное <<Xxx>> — на macOS/Aqua Tk сам
+        # транслирует физическое ⌘-сочетание в <<Undo>>/<<Copy>>/<<Paste>>
+        # (для виджетов с нативной подложкой это происходит РАНЬШЕ, чем
+        # событие дошло бы до <Command-x>), но эмпирически это не всегда
+        # взаимоисключающе: иногда долетают оба — и "сырой" <Command-x>, и
+        # виртуальный <<Xxx>> — на одно и то же физическое нажатие. Без
+        # защиты это отменяет/копирует/вставляет ДВАЖДY за один ⌘Z/⌘C/⌘V,
+        # из-за чего казалось, что "работает через раз" (реально снимает
+        # сразу два шага истории, а не один). _debounced гасит повторный
+        # вызов в пределах одного и того же события — через after_idle,
+        # который выполнится уже после того как Tk обработает все
+        # совпавшие для этого нажатия биндинги.
+        self._pending_actions = {}
+        self._last_duplicate_at = 0.0
+        self.root.bind_all("<Control-z>", lambda e: self._debounced("undo", self._undo))
+        self.root.bind_all("<Command-z>", lambda e: self._debounced("undo", self._undo))
+        self.root.bind_all("<<Undo>>", lambda e: self._debounced("undo", self._undo))
+        self.root.bind_all(
+            "<Control-c>", lambda e: self._debounced("copy", self._copy_selection))
+        self.root.bind_all(
+            "<Command-c>", lambda e: self._debounced("copy", self._copy_selection))
+        self.root.bind_all(
+            "<<Copy>>", lambda e: self._debounced("copy", self._copy_selection))
+        self.root.bind_all(
+            "<Control-v>", lambda e: self._debounced("paste", self._paste_clipboard))
+        self.root.bind_all(
+            "<Command-v>", lambda e: self._debounced("paste", self._paste_clipboard))
+        self.root.bind_all(
+            "<<Paste>>", lambda e: self._debounced("paste", self._paste_clipboard))
+
+        # Не-латинская раскладка (русская): ⌘Z приходит как Cyrillic_ya, и
+        # привязки выше молчат. Определяем сочетание по символу/коду клавиши.
+        main_actions = {"undo": self._undo, "copy": self._copy_selection,
+                        "paste": self._paste_clipboard}
+
+        def on_any_key(event):
+            action = hotkey_action(event)
+            if action not in main_actions:
+                return None
+            if isinstance(event.widget, (tkinter.Entry, ttk.Entry, ttk.Spinbox,
+                                         tkinter.Text)) and action != "undo":
+                event.widget.event_generate(
+                    "<<Copy>>" if action == "copy" else "<<Paste>>")
+                return "break"
+            self._debounced(action, main_actions[action])
+            return "break"
+
+        self.root.bind_all("<Key>", on_any_key)
         self.toolbar.activate("pan")
+
+    def _debounced(self, key: str, fn):
+        if self._pending_actions.get(key):
+            return
+        self._pending_actions[key] = True
+        self.root.after_idle(lambda: self._pending_actions.pop(key, None))
+        fn()
 
     # ─── инструменты ─────────────────────────────────────────────────────
 
@@ -340,6 +385,22 @@ class MainWindow:
         self.attrs_panel.load_multi(loaded)
         self.status.show(f"Выделено объектов: {len(loaded)}", timeout_ms=3000)
 
+    def _on_search_requested(self, query: str):
+        """Поиск по id/name/любому атрибуту (FeatureStore.search) — все
+        совпадения выделяются (как при мультивыборе), карта центрируется
+        на первом (лучшем — сначала по id, потом по name, см. search())."""
+        matches = self.store.search(query)
+        if not matches:
+            self.status.show(f"Не найдено: «{query}»", timeout_ms=3000)
+            return
+        self._on_selection_changed(matches)
+        geom_type, obj_id = matches[0]
+        feature = self.store.find(geom_type, obj_id)
+        cx, cy = centroid(geom_type, (
+            [feature["geometry"]] if geom_type == "Point" else feature["geometry"]))
+        self.canvas.set_view(cx, cy, meters_per_pixel=self.canvas.meters_per_pixel)
+        self.status.show(f"Найдено: {len(matches)}", timeout_ms=3000)
+
     def _on_multi_attrs_saved(self, items, attrs):
         # obj_mgr.save_attrs эмитит object_updated на каждый объект — этого
         # достаточно, чтобы left_panel/канвас обновились сами (см.
@@ -371,6 +432,36 @@ class MainWindow:
         else:
             self.status.show(f"Объединено в {new_id}")
 
+    def _duplicate_items(self, items):
+        """items: [(obj_id, geom_type), ...]. Общий путь для кнопки "🗐
+        Дублировать" в панели атрибутов и пункта "Дублировать" в
+        контекстном меню объекта в левой панели — оба в итоге просто
+        копируют выделенное и сразу вставляют со смещением.
+
+        Защита от случайного двойного клика по кнопке (см.
+        DUPLICATE_CLICK_DEBOUNCE_SECONDS) — иначе получаются два новых
+        объекта вместо одного, и один Ctrl+Z снимает только один из них."""
+        now = time.monotonic()
+        if now - self._last_duplicate_at < DUPLICATE_CLICK_DEBOUNCE_SECONDS:
+            return
+        self._last_duplicate_at = now
+
+        count = self.obj_mgr.copy_to_clipboard(items)
+        if not count:
+            self.status.show("Нечего дублировать (Relation не копируется)",
+                              timeout_ms=3000)
+            return
+        created = self.obj_mgr.paste_clipboard()
+        self._on_selection_changed(created)
+        self.status.show(f"Продублировано: {count}", timeout_ms=3000)
+
+    def _on_duplicate_requested(self, obj_id: str):
+        """Правый клик по объекту в левой панели -> "🗐 Дублировать"."""
+        obj = next((o for o in self.obj_mgr.get_all() if o["id"] == obj_id), None)
+        if obj is None:
+            return
+        self._duplicate_items([(obj_id, obj["geom_type"])])
+
     def _on_left_panel_item_clicked(self, obj_id: str):
         if obj_id == self.overlay_mgr.OBJ_ID:
             self._select_overlay()
@@ -382,6 +473,8 @@ class MainWindow:
         if feature is None:
             return
         self._selected_geom_type = obj["geom_type"]
+        self._selection = [(obj["geom_type"], obj_id)]
+        self.canvas.set_selection(self._selection)
         self.attrs_panel.load_object(obj_id, obj["geom_type"], dict(feature["attrs"]))
         cx, cy = centroid(obj["geom_type"], (
             [feature["geometry"]] if obj["geom_type"] == "Point"
@@ -480,6 +573,24 @@ class MainWindow:
         if not self.obj_mgr.undo():
             self.status.show("Нечего отменять", timeout_ms=2000)
 
+    def _copy_selection(self):
+        if not self._selection:
+            return
+        # self._selection — (geom_type, obj_id), а copy_to_clipboard (как
+        # и merge) ждёт (obj_id, geom_type) — тот же порядок, что и payload
+        # от AttrsPanel.multi_*_requested.
+        items = [(obj_id, geom_type) for geom_type, obj_id in self._selection]
+        count = self.obj_mgr.copy_to_clipboard(items)
+        if count:
+            self.status.show(f"Скопировано: {count}", timeout_ms=2000)
+
+    def _paste_clipboard(self):
+        items = self.obj_mgr.paste_clipboard()
+        if not items:
+            return
+        self._on_selection_changed(items)  # выделяем вставленные копии
+        self.status.show(f"Вставлено: {len(items)}", timeout_ms=2000)
+
     def zoom_home(self):
         """Тот же вид по умолчанию, что и в QGIS-версии (canvas_manager.py):
         прямоугольник (4150000, 7490000)-(4200000, 7530000) в EPSG:3857."""
@@ -506,6 +617,8 @@ class MainWindow:
                                command=self.proj_mgr.open_geojson_dialog)
         file_menu.add_command(label="Импорт плана (распознавание)...",
                                command=self.proj_mgr.import_plan_dialog)
+        file_menu.add_command(label="Редактор плана...",
+                               command=self.open_plan_editor)
         file_menu.add_command(label="Наложить изображение (геопривязка)...",
                                command=self.overlay_mgr.load_image_dialog)
         file_menu.add_separator()
@@ -519,6 +632,21 @@ class MainWindow:
         file_menu.add_separator()
 
         self.proj_mgr.build_recent_menu(file_menu)
+
+    def open_plan_editor(self):
+        """Отдельное окно доводки плана этажа (см. tk_plan_editor.py).
+        Окно одно: повторный клик поднимает уже открытое."""
+        if self._plan_editor is not None:
+            self._plan_editor.top.deiconify()
+            self._plan_editor.top.lift()
+            self._plan_editor.top.focus_force()
+            return
+        self._plan_editor = PlanEditor(
+            self.root, floor=self.obj_mgr.current_floor,
+            on_close=lambda: setattr(self, "_plan_editor", None),
+            session=PlanSession())
+        self._plan_editor.top.update_idletasks()
+        self._plan_editor.offer_restore()
 
     def auto_load_last(self):
         self.proj_mgr.auto_load_last()

@@ -248,6 +248,12 @@ class _MultiPointTool(Tool):
         self._redraw_fixed()
 
     def _on_double_click(self, event):
+        # <Double-Button-1> у Tk шлётся на press второго клика, РАНЬШЕ его
+        # собственного <ButtonRelease-1> — точку этого клика ещё никто не
+        # добавил (обычный _on_left для него сработает только следом,
+        # после этого метода), поэтому добавляем её сами перед финишем.
+        pt = self.snap_fn(self.canvas.screen_to_map(event.x, event.y))
+        self._points.append(pt)
         self._suppress_next_click = True
         self._finish()
 

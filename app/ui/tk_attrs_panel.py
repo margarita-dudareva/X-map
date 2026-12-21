@@ -27,6 +27,7 @@ FIELD_LABELS = {
     "name": "Название",
     "type": "Тип",
     "color": "Цвет",
+    "layer": "Слой",
     "width": "Ширина",
     "stroke_width": "Толщина линии",
     "area": "Площадь",
@@ -52,8 +53,10 @@ class AttrsPanel:
         self.multi_attrs_saved = Signal()  # [(obj_id, geom_type), ...], attrs
         self.multi_delete_requested = Signal()  # [(obj_id, geom_type), ...]
         self.merge_requested = Signal()  # [(obj_id, geom_type), ...]
+        self.duplicate_requested = Signal()  # [(obj_id, geom_type), ...]
 
         self._obj_id = None
+        self._geom_type = None  # geom_type для _obj_id (одиночный режим)
         self._obj_ids = []     # непусто, когда загружено несколько объектов сразу
         self._geom_types = []  # geom_type для каждого из _obj_ids, тот же порядок
         self._editors = {}
@@ -71,6 +74,9 @@ class AttrsPanel:
         self.btn_save = ttk.Button(self.frame, text="💾 Сохранить",
                                     command=self._on_save, state="disabled")
         self.btn_save.pack(fill="x", padx=6, pady=(6, 0))
+        self.btn_duplicate = ttk.Button(self.frame, text="🗐 Дублировать",
+                                         command=self._on_duplicate, state="disabled")
+        self.btn_duplicate.pack(fill="x", padx=6, pady=(6, 0))
         self.btn_merge = ttk.Button(self.frame, text="🔗 Объединить",
                                      command=self._on_merge, state="disabled")
         self.btn_merge.pack(fill="x", padx=6, pady=(6, 0))
@@ -90,6 +96,7 @@ class AttrsPanel:
         ttk.Label(self.fields_frame, text="Выберите объект\nна карте или в списке",
                   justify="center", foreground="#aaa").pack(pady=20)
         self.btn_save.config(state="disabled")
+        self.btn_duplicate.config(state="disabled")
         self.btn_merge.config(state="disabled")
         self.btn_delete.config(state="disabled")
         self.type_badge.config(text="")
@@ -98,12 +105,14 @@ class AttrsPanel:
         """Сбрасывает панель в пустое состояние — например, когда
         выбранный объект удалили."""
         self._obj_id = None
+        self._geom_type = None
         self._obj_ids = []
         self._geom_types = []
         self._show_placeholder()
 
     def load_object(self, obj_id: str, geom_type: str, attrs: dict):
         self._obj_id = obj_id
+        self._geom_type = geom_type
         self._obj_ids = []
         self._geom_types = []
         self._clear_fields()
@@ -122,6 +131,7 @@ class AttrsPanel:
             self._add_row(field, attrs.get(field, ""))
 
         self.btn_save.config(state="normal")
+        self.btn_duplicate.config(state="normal")
         self.btn_merge.config(state="disabled")  # объединять можно только несколько сразу
         self.btn_delete.config(state="normal")
 
@@ -166,6 +176,7 @@ class AttrsPanel:
         self.btn_merge.config(state="normal" if mergeable else "disabled")
 
         self.btn_save.config(state="normal")
+        self.btn_duplicate.config(state="normal")
         self.btn_delete.config(state="normal")
 
     def _add_row(self, field: str, value):
@@ -216,6 +227,14 @@ class AttrsPanel:
         if len(self._obj_ids) < 2:
             return
         self.merge_requested.emit(list(zip(self._obj_ids, self._geom_types)))
+
+    def _on_duplicate(self):
+        if self._obj_ids:
+            self.duplicate_requested.emit(list(zip(self._obj_ids, self._geom_types)))
+            return
+        if not self._obj_id:
+            return
+        self.duplicate_requested.emit([(self._obj_id, self._geom_type)])
 
 
 def _safe_float(value) -> float:

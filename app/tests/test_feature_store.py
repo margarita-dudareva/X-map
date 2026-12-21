@@ -116,5 +116,48 @@ class TestAddRaw(unittest.TestCase):
         self.assertIs(found, feature)
 
 
+class TestSearch(unittest.TestCase):
+    def setUp(self):
+        self.store = FeatureStore()
+        self.store.add("Point", (0, 0), obj_id="P-001", name="Вход")
+        self.store.add("Point", (1, 1), obj_id="P-002", name="Выход")
+        self.store.add("Line", [(0, 0), (1, 1)], obj_id="L-001",
+                        name="Коридор", type="corridor")
+        self.store.add("Polygon", [(0, 0), (1, 0), (1, 1)], obj_id="O-001",
+                        name="", color="#ff0000")
+
+    def test_matches_by_id(self):
+        self.assertEqual(self.store.search("P-001"), [("Point", "P-001")])
+
+    def test_matches_by_id_case_insensitive_substring(self):
+        self.assertEqual(self.store.search("p-00"),
+                          [("Point", "P-001"), ("Point", "P-002")])
+
+    def test_matches_by_name(self):
+        self.assertEqual(self.store.search("вход"), [("Point", "P-001")])
+
+    def test_matches_by_arbitrary_attribute(self):
+        self.assertEqual(self.store.search("corridor"), [("Line", "L-001")])
+
+    def test_matches_by_color_attribute(self):
+        self.assertEqual(self.store.search("ff0000"), [("Polygon", "O-001")])
+
+    def test_id_matches_ranked_before_name_matches(self):
+        self.store.add("Point", (2, 2), obj_id="X-003", name="p-001-похожее")
+        result = self.store.search("p-001")
+        self.assertEqual(result[0], ("Point", "P-001"))  # по id — первым
+
+    def test_no_match_returns_empty(self):
+        self.assertEqual(self.store.search("несуществующее"), [])
+
+    def test_blank_query_returns_empty(self):
+        self.assertEqual(self.store.search("   "), [])
+
+    def test_object_appears_once_even_if_multiple_fields_match(self):
+        self.store.add("Point", (5, 5), obj_id="ЖЖ", name="ЖЖ")
+        result = self.store.search("жж")
+        self.assertEqual(result.count(("Point", "ЖЖ")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

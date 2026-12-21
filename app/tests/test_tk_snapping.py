@@ -90,3 +90,28 @@ class TestFloorFilter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSnapExclude(unittest.TestCase):
+    def setUp(self):
+        self.store = FeatureStore()
+        self.store.add("Line", [(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)], obj_id="L-1")
+        self.store.add("Point", (50.0, 30.0), obj_id="P-1")
+        self.snapping = SnappingManager(self.store, tolerance_px=10)
+
+    def test_dragged_vertex_does_not_snap_to_itself(self):
+        # без exclude курсор у тащимой вершины (50,0) к чему-то липнет
+        # (к ней или к её ребру) — из-за этого её нельзя сдвинуть на пару пикселей
+        self.assertIsNotNone(self.snapping.snap((53.0, 1.0), 1.0))
+        self.assertIsNone(self.snapping.snap(
+            (53.0, 1.0), 1.0, exclude=("Line", "L-1", 1)))
+
+    def test_adjacent_edges_excluded_but_other_features_still_snap(self):
+        # рядом с тащимой вершиной (50, 0) есть чужая точка (50, 30)
+        self.assertEqual(
+            self.snapping.snap((50.0, 25.0), 1.0, exclude=("Line", "L-1", 1)),
+            (50.0, 30.0))
+
+    def test_exclude_point_feature(self):
+        self.assertIsNone(self.snapping.snap(
+            (52.0, 30.0), 1.0, exclude=("Point", "P-1", 0)))

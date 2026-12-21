@@ -57,6 +57,12 @@ class FeatureStore:
     def get_all(self, geom_type: str) -> list:
         return self._features[geom_type]
 
+    def all_features(self, geom_type: str) -> list:
+        """Все фичи типа без какой-либо фильтрации. У обычного store то же,
+        что get_all; подклассы (LayeredStore) в get_all фильтруют, а
+        сохранению/счётчикам id нужны ВСЕ объекты."""
+        return self._features[geom_type]
+
     def find(self, geom_type: str, obj_id: str) -> dict | None:
         return next((f for f in self._features[geom_type]
                      if f["attrs"]["id"] == obj_id), None)
@@ -91,3 +97,28 @@ class FeatureStore:
         if geom_type is not None:
             return len(self._features[geom_type])
         return sum(len(f) for f in self._features.values())
+
+    def search(self, query: str) -> list:
+        """Ищет фичи всех типов по id, name или любому другому атрибуту
+        (регистронезависимая подстрока). Возвращает [(geom_type, obj_id),
+        ...] — сначала совпадения по id, потом по name, потом по остальным
+        атрибутам; внутри группы — в порядке добавления. Каждый объект
+        попадает в результат не больше одного раза, даже если совпал
+        сразу по нескольким полям."""
+        needle = query.strip().lower()
+        if not needle:
+            return []
+        by_id, by_name, by_other = [], [], []
+        for geom_type in self._features:
+            for feature in self._features[geom_type]:
+                attrs = feature["attrs"]
+                key = (geom_type, attrs.get("id", ""))
+                if needle in str(attrs.get("id", "")).lower():
+                    by_id.append(key)
+                elif needle in str(attrs.get("name", "") or "").lower():
+                    by_name.append(key)
+                elif any(needle in str(value).lower()
+                         for field, value in attrs.items()
+                         if field not in ("id", "name")):
+                    by_other.append(key)
+        return by_id + by_name + by_other

@@ -86,12 +86,18 @@ def _run_json(script_relpath: str, payload, extra_args=(),
 
 # ── Обёртки компонентов ──────────────────────────────────────────────────────
 
-def recognize_plan(image_path: str, min_wall_px: int = 4) -> dict:
-    """cadastre_recognizer: план -> {walls, rooms, stairs, elevators} (пиксели)."""
+def recognize_plan(image_path: str, min_wall_px: int = 4,
+                   save_aligned: str = None) -> dict:
+    """cadastre_recognizer: план -> {walls, rooms, stairs, elevators} (пиксели).
+
+    save_aligned — куда записать выровненное (deskew) изображение: координаты
+    результата заданы в его пикселях."""
+    extra = ["--min-wall-px", str(min_wall_px)]
+    if save_aligned:
+        extra += ["--save-aligned", save_aligned]
     return _run_json(
         os.path.join("cadastre_recognizer", "recognize.py"),
-        None, extra_args=["--min-wall-px", str(min_wall_px)],
-        input_is_file=image_path)
+        None, extra_args=extra, input_is_file=image_path)
 
 
 def georef_points(src_points: list, dst_points: list,

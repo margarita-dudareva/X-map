@@ -252,12 +252,17 @@ def extract_elevators(bw: np.ndarray) -> list:
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-def recognize(input_path: str, min_wall_px: int) -> dict:
+def recognize(input_path: str, min_wall_px: int,
+              save_aligned: str = None) -> dict:
     gray = cv2.imread(input_path, cv2.IMREAD_GRAYSCALE)
     if gray is None:
         raise ValueError(f"не удалось прочитать изображение: {input_path}")
 
     gray = deskew(gray)
+    if save_aligned and not cv2.imwrite(save_aligned, gray):
+        # Координаты результата — в системе ВЫРОВНЕННОГО изображения;
+        # без него их нечем подложить под план (см. README).
+        raise ValueError(f"не удалось записать {save_aligned}")
     bw = binarize(gray)
     wall_mask = extract_wall_mask(bw, min_wall_px)
 
@@ -280,6 +285,9 @@ def main():
     parser.add_argument("--min-wall-px", type=int, default=4,
                         help="минимальная толщина стены в пикселях "
                              "(по умолчанию 4)")
+    parser.add_argument("--save-aligned", default=None,
+                        help="сохранить выровненное (deskew) изображение — "
+                             "в его пикселях заданы координаты результата")
     args = parser.parse_args()
 
     if args.min_wall_px < 1:
@@ -287,7 +295,7 @@ def main():
         sys.exit(2)
 
     try:
-        result = recognize(args.input, args.min_wall_px)
+        result = recognize(args.input, args.min_wall_px, args.save_aligned)
     except Exception as e:
         print(f"ошибка: {e}", file=sys.stderr)
         sys.exit(1)

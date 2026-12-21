@@ -7,7 +7,7 @@
 ## Использование
 
 ```bash
-python3.12 recognize.py --input plan.png --output result.json [--min-wall-px 4]
+python3.12 recognize.py --input plan.png --output result.json [--min-wall-px 4] [--save-aligned aligned.png]
 ```
 
 ## Конвейер
@@ -30,7 +30,9 @@ deskew → denoise (median) → adaptive threshold → морфологичес�
 }
 ```
 
-Координаты — в пикселях выровненного (deskew) изображения.
+Координаты — в пикселях выровненного (deskew) изображения. Само выровненное
+изображение (серое, тот же размер) пишется в `--save-aligned` — его нужно
+использовать как подложку, иначе при наклонном скане объекты не совпадут с планом.
 Ошибки пишутся в stderr, код возврата ненулевой
 (1 — ошибка обработки/IO, 2 — неверные аргументы).
 

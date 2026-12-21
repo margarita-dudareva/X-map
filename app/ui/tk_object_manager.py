@@ -8,7 +8,12 @@ events.Signal, а виджеты (когда появятся в tk_app.py) са
 store — сюда прилетает только create/delete/attrs/undo/выбор/загрузка.
 """
 from core.events import Signal
-from core.geometry import convex_hull
+from core.geometry import convex_hull, translate_points
+
+# Смещение дубликата при вставке (Ctrl/Cmd+V) — по X и по Y, в единицах
+# карты (метры, EPSG:3857). Небольшое, но заметное на типичном масштабе
+# поэтажного плана — копия не ложится точно поверх оригинала.
+DUPLICATE_OFFSET = 2.0
 
 
 class ObjectManager:
@@ -21,6 +26,7 @@ class ObjectManager:
         self._line_counter = 0
         self._poly_counter = 0
         self._relation_counter = 0
+        self._clipboard = []  # [{"geom_type", "geometry", "attrs"}, ...]
 
         self.object_created = Signal()   # obj_id, geom_type, floor
         self.object_deleted = Signal()   # obj_id, geom_type
@@ -133,6 +139,65 @@ class ObjectManager:
         finally:
             self.current_floor = prev_floor
 
+    # ─── дублирование (Ctrl/Cmd+C, Ctrl/Cmd+V) ─────────────────────────────
+
+    COPYABLE_TYPES = ("Point", "Line", "Polygon")
+    # Relation не копируется — её geometry жёстко привязана к двум
+    # существующим точкам (from_id/to_id, см. create_relation), а не к
+    # собственной форме; копия со смещением потеряла бы эту связь и
+    # указывала бы на исходные точки с оторванной от них геометрией — тот
+    # же довод, что уже исключает Relation из MoveTool/TransformTool.
+
+    def copy_to_clipboard(self, items: list) -> int:
+        """items: [(obj_id, geom_type), ...] — снимок геометрии и
+        атрибутов (без id) для последующей вставки через
+        paste_clipboard(). Возвращает число реально скопированных
+        объектов (Relation и отсутствующие id молча пропускаются)."""
+        self._clipboard = []
+        for obj_id, geom_type in items:
+            if geom_type not in self.COPYABLE_TYPES:
+                continue
+            feature = self.store.find(geom_type, obj_id)
+            if feature is None:
+                continue
+            attrs = dict(feature["attrs"])
+            attrs.pop("id", None)
+            geometry = (feature["geometry"] if geom_type == "Point"
+                        else list(feature["geometry"]))
+            self._clipboard.append(
+                {"geom_type": geom_type, "geometry": geometry, "attrs": attrs})
+        return len(self._clipboard)
+
+    def paste_clipboard(self) -> list:
+        """Создаёт по копии каждого элемента буфера — новый id, атрибуты
+        как у оригинала, geometry сдвинута на DUPLICATE_OFFSET по X/Y, на
+        текущем этаже (self.current_floor — не обязательно том же, что у
+        оригинала: скопировать на одном этаже и вставить на другом —
+        рабочий сценарий). Каждый повторный Ctrl+V сдвигает ещё на
+        DUPLICATE_OFFSET от ПРЕДЫДУЩЕЙ вставки, а не от оригинала — копии
+        раскладываются "лесенкой", а не ложатся друг на друга. Возвращает
+        [(geom_type, obj_id), ...] новых объектов (пусто, если буфер пуст)."""
+        created = []
+        for entry in self._clipboard:
+            geom_type = entry["geom_type"]
+            if geom_type == "Point":
+                x, y = entry["geometry"]
+                new_geometry = (x + DUPLICATE_OFFSET, y - DUPLICATE_OFFSET)
+            else:
+                new_geometry = translate_points(
+                    entry["geometry"], DUPLICATE_OFFSET, -DUPLICATE_OFFSET)
+            entry["geometry"] = new_geometry  # лесенка для следующей вставки
+
+            obj_id = self._next_id(geom_type)
+            self._bump_counter(geom_type)
+            attrs = dict(entry["attrs"])
+            attrs["id"] = obj_id
+            attrs["floor"] = self.current_floor
+            self.store.add_raw(geom_type, {"geometry": new_geometry, "attrs": attrs})
+            self._after_create(obj_id, geom_type)
+            created.append((geom_type, obj_id))
+        return created
+
     # ─── отмена ──────────────────────────────────────────────────────────
 
     def undo(self) -> bool:
@@ -197,6 +262,24 @@ class ObjectManager:
             self._poly_counter += 1
         elif geom_type == "Relation":
             self._relation_counter += 1
+
+    def sync_counters(self):
+        """Выставляет счётчики id по максимальному номеру среди уже
+        загруженных объектов. load_features считает объекты, а не номера:
+        после удалений (L-001, L-003) следующий id совпал бы с L-003."""
+        prefixes = {"Point": "P", "Line": "L", "Polygon": "O", "Relation": "R"}
+        maxima = {}
+        for geom_type, prefix in prefixes.items():
+            top = 0
+            for feature in self.store.all_features(geom_type):
+                head, _, tail = str(feature["attrs"].get("id", "")).rpartition("-")
+                if head == prefix and tail.isdigit():
+                    top = max(top, int(tail))
+            maxima[geom_type] = top
+        self._point_counter = max(self._point_counter, maxima["Point"])
+        self._line_counter = max(self._line_counter, maxima["Line"])
+        self._poly_counter = max(self._poly_counter, maxima["Polygon"])
+        self._relation_counter = max(self._relation_counter, maxima["Relation"])
 
     def clear(self):
         self.store.clear()

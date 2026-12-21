@@ -107,14 +107,26 @@ def centroid(geom_type: str, points):
 
 def _polygon_centroid(points):
     """Центроид многоугольника через площадь со знаком (формула шнурков).
+
+    Считаем в координатах, сдвинутых к первой вершине, а не в исходных —
+    в EPSG:3857 координаты порядка 10^6-10^7, и cross = x0*y1 - x1*y0
+    вычитает два близких по величине огромных произведения: для мелкого
+    полигона с большим числом близких вершин (например, круг/овал из 64
+    точек, см. circle_to_polygon) это катастрофическая потеря точности —
+    центроид мог уехать от самой фигуры на сотни километров, хотя видимая
+    площадь — комната в несколько метров. В локальных (маленьких)
+    координатах то же самое вычитание безопасно.
+
     На вырожденных (нулевая площадь) кольцах — среднее вершин."""
-    n = len(points)
+    ox, oy = points[0]
+    local = [(x - ox, y - oy) for x, y in points]
+    n = len(local)
     area = 0.0
     cx = 0.0
     cy = 0.0
     for i in range(n):
-        x0, y0 = points[i]
-        x1, y1 = points[(i + 1) % n]
+        x0, y0 = local[i]
+        x1, y1 = local[(i + 1) % n]
         cross = x0 * y1 - x1 * y0
         area += cross
         cx += (x0 + x1) * cross
@@ -122,7 +134,7 @@ def _polygon_centroid(points):
     area *= 0.5
     if abs(area) < 1e-9:
         return (sum(p[0] for p in points) / n, sum(p[1] for p in points) / n)
-    return (cx / (6 * area), cy / (6 * area))
+    return (ox + cx / (6 * area), oy + cy / (6 * area))
 
 
 def move_vertex(points, index: int, new_point):

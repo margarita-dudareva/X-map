@@ -16,10 +16,15 @@ class SnappingManager:
         self.store = store
         self.tolerance_px = tolerance_px
 
-    def snap(self, point, meters_per_pixel: float, floor=None):
+    def snap(self, point, meters_per_pixel: float, floor=None, exclude=None):
         """Ближайшая точка прилипания (вершина или проекция на сегмент) в
         пределах допуска, либо None. floor — если задан, снаппинг только
-        по фичам этого этажа (как было в старом floor-фильтре видимости)."""
+        по фичам этого этажа (как было в старом floor-фильтре видимости).
+
+        exclude = (geom_type, obj_id, индекс_вершины) — вершина, которую
+        сейчас тащат: она сама и два её ребра не считаются целями. Иначе
+        вершина «прилипает» к собственному старому месту, и сдвинуть её на
+        расстояние меньше радиуса прилипания было бы невозможно."""
         tolerance = self.tolerance_px * meters_per_pixel
         best_point = None
         best_dist = tolerance
@@ -30,8 +35,14 @@ class SnappingManager:
                     continue
                 vertices = ([feature["geometry"]] if geom_type == "Point"
                             else feature["geometry"])
+                skip = None  # индекс вершины этой фичи, которую тащат
+                if (exclude is not None and exclude[0] == geom_type
+                        and exclude[1] == feature["attrs"].get("id")):
+                    skip = exclude[2]
 
-                for v in vertices:
+                for i, v in enumerate(vertices):
+                    if i == skip:
+                        continue
                     d = _dist(v, point)
                     if d < best_dist:
                         best_dist, best_point = d, v
@@ -40,7 +51,10 @@ class SnappingManager:
                     continue
                 ring = (vertices + [vertices[0]]
                         if geom_type == "Polygon" else vertices)
-                for a, b in zip(ring, ring[1:]):
+                for e, (a, b) in enumerate(zip(ring, ring[1:])):
+                    if skip is not None and (e == skip or e + 1 == skip
+                                             or (e + 1) % len(vertices) == skip):
+                        continue  # рёбра, смежные с тащимой вершиной
                     proj = closest_point_on_segment(point, a, b)
                     d = _dist(proj, point)
                     if d < best_dist:

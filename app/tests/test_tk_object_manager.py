@@ -152,6 +152,104 @@ class TestMerge(unittest.TestCase):
         self.assertIsNotNone(store.find("Polygon", poly))  # не удалён
 
 
+class TestDuplicate(unittest.TestCase):
+    """Ctrl/Cmd+C -> copy_to_clipboard(), Ctrl/Cmd+V -> paste_clipboard()."""
+
+    def test_paste_creates_copy_with_new_id_same_attrs(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0.0, 0.0)
+        mgr.save_attrs(p1, "Point", {"name": "Вход", "color": "#ff0000"})
+
+        self.assertEqual(mgr.copy_to_clipboard([(p1, "Point")]), 1)
+        created = mgr.paste_clipboard()
+
+        self.assertEqual(len(created), 1)
+        geom_type, new_id = created[0]
+        self.assertEqual(geom_type, "Point")
+        self.assertNotEqual(new_id, p1)
+        new_attrs = store.find("Point", new_id)["attrs"]
+        self.assertEqual(new_attrs["name"], "Вход")
+        self.assertEqual(new_attrs["color"], "#ff0000")
+
+    def test_paste_offsets_geometry(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(10.0, 10.0)
+        mgr.copy_to_clipboard([(p1, "Point")])
+        _, new_id = mgr.paste_clipboard()[0]
+        self.assertEqual(store.find("Point", new_id)["geometry"], (12.0, 8.0))
+
+    def test_paste_offsets_line_points_uniformly(self):
+        mgr, store, _ = make_mgr()
+        line = mgr.create_line([(0.0, 0.0), (10.0, 0.0)])
+        mgr.copy_to_clipboard([(line, "Line")])
+        _, new_id = mgr.paste_clipboard()[0]
+        self.assertEqual(store.find("Line", new_id)["geometry"],
+                          [(2.0, -2.0), (12.0, -2.0)])
+
+    def test_original_is_untouched(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0.0, 0.0)
+        mgr.copy_to_clipboard([(p1, "Point")])
+        mgr.paste_clipboard()
+        self.assertEqual(store.find("Point", p1)["geometry"], (0.0, 0.0))
+
+    def test_repeated_paste_steps_further_each_time(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0.0, 0.0)
+        mgr.copy_to_clipboard([(p1, "Point")])
+        _, id1 = mgr.paste_clipboard()[0]
+        _, id2 = mgr.paste_clipboard()[0]
+        self.assertEqual(store.find("Point", id1)["geometry"], (2.0, -2.0))
+        self.assertEqual(store.find("Point", id2)["geometry"], (4.0, -4.0))
+
+    def test_paste_uses_current_floor_not_original(self):
+        mgr, store, _ = make_mgr()
+        mgr.current_floor = 1
+        p1 = mgr.create_point(0.0, 0.0)
+        mgr.copy_to_clipboard([(p1, "Point")])
+        mgr.current_floor = 3
+        _, new_id = mgr.paste_clipboard()[0]
+        self.assertEqual(store.find("Point", new_id)["attrs"]["floor"], 3)
+
+    def test_paste_without_copy_is_noop(self):
+        mgr, store, _ = make_mgr()
+        self.assertEqual(mgr.paste_clipboard(), [])
+
+    def test_relation_is_not_copyable(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0.0, 0.0)
+        p2 = mgr.create_point(10.0, 0.0)
+        rel = mgr.create_relation(p1, p2)
+        self.assertEqual(mgr.copy_to_clipboard([(rel, "Relation")]), 0)
+        self.assertEqual(mgr.paste_clipboard(), [])
+
+    def test_copy_multiple_selected_objects(self):
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0.0, 0.0)
+        line = mgr.create_line([(0.0, 0.0), (5.0, 0.0)])
+        self.assertEqual(mgr.copy_to_clipboard([(p1, "Point"), (line, "Line")]), 2)
+        created = mgr.paste_clipboard()
+        self.assertEqual({gt for gt, _ in created}, {"Point", "Line"})
+
+    def test_paste_pushes_undo_entry(self):
+        mgr, store, undo = make_mgr()
+        p1 = mgr.create_point(0.0, 0.0)
+        mgr.copy_to_clipboard([(p1, "Point")])
+        mgr.paste_clipboard()
+        popped = undo.pop()
+        self.assertEqual(popped["action"], "create")
+
+    def test_copy_id_removed_before_paste(self):
+        """id из буфера не должен утечь как есть — иначе store.add_raw
+        создал бы дубликат существующего id."""
+        mgr, store, _ = make_mgr()
+        p1 = mgr.create_point(0.0, 0.0)
+        mgr.copy_to_clipboard([(p1, "Point")])
+        _, new_id = mgr.paste_clipboard()[0]
+        self.assertNotEqual(new_id, p1)
+        self.assertEqual(store.count("Point"), 2)
+
+
 class TestDelete(unittest.TestCase):
     def test_delete_removes_from_store(self):
         mgr, store, _ = make_mgr()

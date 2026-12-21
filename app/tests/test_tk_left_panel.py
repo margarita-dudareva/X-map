@@ -80,6 +80,42 @@ class TestObjects(TkTestCase):
         panel.select_item("P-001")
         self.assertEqual(panel.tree.selection(), (panel._obj_nodes["P-001"],))
 
+    def test_select_item_does_not_reemit_item_clicked(self):
+        """Регрессия: select_item() вызывается ПОСЛЕ того, как выбор уже
+        произошёл где-то ещё (клик по карте, поиск, дублирование) — это
+        просто подсветка строки в списке. Но selection_set() сам по себе
+        генерирует <<TreeviewSelect>>, и без подавления это заново
+        эмитило бы item_clicked -> tk_app._on_left_panel_item_clicked ->
+        центрирование карты. Получалось, что ЛЮБОЙ выбор объекта (даже
+        клик прямо по нему на карте, где центрировать нечего) через
+        мгновение сам дёргал камеру — то самое "при выборе объекта он
+        открывается близко", хотя видимого клика по левой панели не было."""
+        panel = LeftPanel(self.root)
+        panel.add_item("P-001", "Point", 1)
+        panel.add_item("P-002", "Point", 1)
+        received = []
+        panel.item_clicked.connect(lambda obj_id: received.append(obj_id))
+
+        panel.select_item("P-001")
+        self.root.update()  # <<TreeviewSelect>> у Tk уходит в очередь ("tail")
+        self.assertEqual(received, [])
+
+        panel.select_item("P-002")
+        self.root.update()
+        self.assertEqual(received, [])
+
+    def test_genuine_user_selection_still_emits_item_clicked(self):
+        """Подавление в select_item() не должно ломать обычный клик
+        пользователя по строке — тот идёт через selection_set() Treeview
+        напрямую, минуя select_item()."""
+        panel = LeftPanel(self.root)
+        panel.add_item("P-001", "Point", 1)
+        received = []
+        panel.item_clicked.connect(lambda obj_id: received.append(obj_id))
+        panel.tree.selection_set(panel._obj_nodes["P-001"])
+        self.root.update()
+        self.assertEqual(received, ["P-001"])
+
     def test_select_item_already_selected_does_not_touch_tk_selection(self):
         """Регрессия: клик по строке -> <<TreeviewSelect>> -> item_clicked ->
         обработчик наверху (tk_app._select_overlay) снова зовёт
@@ -318,6 +354,41 @@ class TestFiles(TkTestCase):
         panel.file_clicked.connect(lambda p: received.append(p))
         panel._emit_file_clicked(99)
         self.assertEqual(received, [])
+
+
+class TestSearch(TkTestCase):
+    def test_enter_emits_query(self):
+        panel = LeftPanel(self.root)
+        panel.search_var.set("P-001")
+        received = []
+        panel.search_requested.connect(lambda q: received.append(q))
+        panel._on_search()
+        self.assertEqual(received, ["P-001"])
+
+    def test_blank_query_is_noop(self):
+        panel = LeftPanel(self.root)
+        panel.search_var.set("   ")
+        received = []
+        panel.search_requested.connect(lambda q: received.append(q))
+        panel._on_search()
+        self.assertEqual(received, [])
+
+
+class TestDuplicateFromPanel(TkTestCase):
+    """Правый клик по объекту в левой панели -> "🗐 Дублировать". Сам
+    tk_popup() (реальное всплывающее меню) в headless-окружении не
+    поднять — логика вынесена в _emit_duplicate(node), тестируется
+    напрямую по известному node, как identify_row-зависимые обработчики
+    в остальных тестах этого файла."""
+
+    def test_emit_duplicate_sends_obj_id(self):
+        panel = LeftPanel(self.root)
+        panel.add_item("P-001", "Point", 1)
+        node = panel._obj_nodes["P-001"]
+        received = []
+        panel.duplicate_requested.connect(lambda obj_id: received.append(obj_id))
+        panel._emit_duplicate(node)
+        self.assertEqual(received, ["P-001"])
 
 
 if __name__ == "__main__":

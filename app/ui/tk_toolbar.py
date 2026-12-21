@@ -39,15 +39,24 @@ NON_CHECKABLE = {"home"}
 
 
 class Toolbar:
-    def __init__(self, parent):
+    def __init__(self, parent, tool_defs=None):
         self.frame = ttk.Frame(parent)
         self.tool_changed = Signal()  # имя инструмента
         self._vars = {}
+        self._tool_defs = TOOL_DEFS if tool_defs is None else tool_defs
+        self._first_row = None
         self._build_ui()
 
+    def add_action_button(self, text: str, command):
+        """Обычная (не переключаемая) кнопка справа в первой строке —
+        например, «Редактор плана», открывающая отдельное окно."""
+        btn = ttk.Button(self._first_row, text=text, command=command)
+        btn.pack(side="right", padx=4, pady=2)
+        return btn
+
     def _build_ui(self):
-        row = self._new_row()
-        for item in TOOL_DEFS:
+        row = self._first_row = self._new_row()
+        for item in self._tool_defs:
             if item == ROW_BREAK:
                 row = self._new_row()
                 continue
