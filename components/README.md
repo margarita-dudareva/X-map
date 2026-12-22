@@ -39,6 +39,21 @@ run_windows.bat
 Оба скрипта сами находят `app/.venv`, если он создан, иначе берут
 `python3.12`/`python` из PATH.
 
+### Windows — установка с нуля
+
+Python 3.12 с python.org (галочки **tcl/tk and IDLE** и **Add python.exe to
+PATH**), затем из корня проекта:
+
+```bat
+py -3.12 -m venv app\.venv
+app\.venv\Scripts\pip install opencv-python-headless numpy
+run_windows.bat
+```
+
+Проверка Tkinter: `app\.venv\Scripts\python -m tkinter`. Окружение
+компонентов на Windows: `py -3.12 -m venv components\.venv`, затем
+`components\.venv\Scripts\pip install numpy opencv-python-headless scipy`.
+
 ## Окружение компонентов
 
 Компонентам в этой папке отдельно нужны numpy/opencv/scipy — держим их в
